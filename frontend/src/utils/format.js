@@ -165,3 +165,57 @@ export const PROTECTION_META = {
   surge_only: 'Solo Supresor de Picos',
   unknown: 'No especificada',
 };
+
+export function computeAccountingBreakdown(row) {
+  const declared = Number(row?.declared_total_usd || 0);
+  const includedLogistics =
+    Number(row?.shipping_freight_usd || 0) + Number(row?.installation_usd || 0);
+  const hiddenTotal = Number(row?.hidden_surcharges_usd || 0);
+  const taxes = Number(row?.taxes_usd || 0);
+
+  let rawUnincludedFreight = 0;
+  for (const s of row?.steps || []) {
+    const concept = String(s.concept || '').toLowerCase();
+    const note = String(s.note || '').toLowerCase();
+    const isLogistics =
+      concept.includes('flete') ||
+      concept.includes('traslado') ||
+      concept.includes('envío') ||
+      concept.includes('envio');
+    if (isLogistics && !note.includes('incluido')) {
+      rawUnincludedFreight += Number(s.amount_usd || 0);
+    }
+  }
+
+  const unincludedFreight = Math.min(
+    hiddenTotal,
+    Math.round(rawUnincludedFreight * 100) / 100
+  );
+  const otherHidden = Math.max(
+    0,
+    Math.round((hiddenTotal - unincludedFreight) * 100) / 100
+  );
+  const additionalRecTax = Math.round((otherHidden + taxes) * 100) / 100;
+  const declaredItemsSum =
+    Math.round(
+      (Number(row?.validated_subtotal_usd || 0) +
+        includedLogistics +
+        Number(row?.optional_services_usd || 0)) *
+        100
+    ) / 100;
+  const arithmeticAdj = Math.round((declaredItemsSum - declared) * 100) / 100;
+  const tco = Number(row?.tco_usd || 0);
+  const netDelta = Math.round((tco - declared) * 100) / 100;
+
+  return {
+    declared,
+    includedLogistics: Math.round(includedLogistics * 100) / 100,
+    unincludedFreight,
+    additionalRecTax,
+    taxes: Math.round(taxes * 100) / 100,
+    declaredItemsSum,
+    arithmeticAdj,
+    tco,
+    netDelta,
+  };
+}

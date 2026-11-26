@@ -212,6 +212,7 @@ export default function App() {
               progress={progress}
               isRunning={isRunning}
               totalProposals={proposalFiles.length}
+              enableLiveWeb={enableLiveWeb}
               report={report}
             />
 

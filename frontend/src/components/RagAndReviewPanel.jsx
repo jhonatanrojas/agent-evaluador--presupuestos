@@ -256,11 +256,20 @@ export function RagAndReviewPanel({
               onChange={(e) => setSelectedProposal(e.target.value)}
               className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
             >
-              {(comparativeTable || []).map((row) => (
-                <option key={row.proposal_id} value={row.proposal_id}>
-                  #{row.rank_position} {cleanText(row.provider_name, row.proposal_id)}
-                </option>
-              ))}
+              {(comparativeTable || []).map((row) => {
+                const validIdx =
+                  row.status === 'valid'
+                    ? comparativeTable
+                        .filter((r) => r.status === 'valid')
+                        .findIndex((r) => r.proposal_id === row.proposal_id) + 1
+                    : null;
+                const prefix = validIdx ? `#${validIdx}` : '🚫 Descalificada ·';
+                return (
+                  <option key={row.proposal_id} value={row.proposal_id}>
+                    {prefix} {cleanText(row.provider_name, row.proposal_id)}
+                  </option>
+                );
+              })}
             </select>
 
             <select

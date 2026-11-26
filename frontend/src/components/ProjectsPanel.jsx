@@ -145,7 +145,7 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation }) {
       </div>
 
       {error && (
-        <div className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl px-3.5 py-2.5">
+        <div className="text-xs text-rose-900 font-semibold dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 rounded-xl px-3.5 py-2.5">
           {error}
         </div>
       )}

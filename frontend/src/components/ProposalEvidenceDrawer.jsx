@@ -17,6 +17,7 @@ import {
   MULTIMODAL_BADGE,
   PROTECTION_META,
   cleanText,
+  computeAccountingBreakdown,
   formatMoney,
   formatUsd,
   formatVes,
@@ -25,6 +26,7 @@ import {
 
 export function ProposalEvidenceDrawer({
   proposal,
+  validRank = null,
   bcvRate,
   currencyMode = 'dual',
   onClose,
@@ -63,6 +65,7 @@ export function ProposalEvidenceDrawer({
   const findings = injection.findings || [];
 
   const declaredVes = (proposal.declared_total_usd || 0) * (bcvRate || 50);
+  const acct = computeAccountingBreakdown(proposal);
 
   return (
     <div
@@ -80,9 +83,17 @@ export function ProposalEvidenceDrawer({
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 bg-slate-50/80 dark:bg-slate-950/60">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                Puesto #{proposal.rank_position}
-              </span>
+              {proposal.status === 'valid' ? (
+                <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/40">
+                  {(validRank || proposal.rank_position) === 1
+                    ? '🏆 Puesto #1'
+                    : `Puesto #${validRank || proposal.rank_position}`}
+                </span>
+              ) : (
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-300 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40">
+                  🚫 Descalificada
+                </span>
+              )}
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${fmtMeta.cls}`}>
                 {fmtMeta.label} · {fmtMeta.hint}
               </span>
@@ -91,7 +102,7 @@ export function ProposalEvidenceDrawer({
                   <CheckCircle2 className="w-3.5 h-3.5" /> Propuesta Válida
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-900 border border-rose-300 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800">
                   <XCircle className="w-3.5 h-3.5" /> Propuesta Descartada
                 </span>
               )}
@@ -124,18 +135,30 @@ export function ProposalEvidenceDrawer({
               <div className="text-base font-bold font-mono text-slate-900 dark:text-white mt-1">
                 {formatMoney(proposal.declared_total_usd, declaredVes, currencyMode)}
               </div>
+              {acct.includedLogistics > 0 && (
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Incluye {formatUsd(acct.includedLogistics)} en flete/inst.
+                </div>
+              )}
             </div>
             <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
               <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                Ajustes (Fletes + Recargos + IVA)
+                Ajustes Adicionales (No Declarados)
               </div>
-              <div className="text-base font-bold font-mono text-amber-700 dark:text-amber-300 mt-1">
-                {formatUsd(
-                  (proposal.shipping_freight_usd || 0) +
-                    (proposal.installation_usd || 0) +
-                    (proposal.hidden_surcharges_usd || 0) +
-                    (proposal.taxes_usd || 0)
-                )}
+              <div
+                className={`text-base font-bold font-mono mt-1 ${
+                  acct.netDelta > 0
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : acct.netDelta < 0
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {acct.netDelta > 0 ? `+${formatUsd(acct.netDelta)}` : formatUsd(acct.netDelta)}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Fletes extra {formatUsd(acct.unincludedFreight)} · Recargos/IVA {formatUsd(acct.additionalRecTax)}
+                {Math.abs(acct.arithmeticAdj) > 0.02 ? ` · Ajuste aritm. ${formatUsd(acct.arithmeticAdj)}` : ''}
               </div>
             </div>
             <div className="rounded-xl p-3.5 bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30">

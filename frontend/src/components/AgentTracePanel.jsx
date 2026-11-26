@@ -76,6 +76,7 @@ export function AgentTracePanel({
   progress,
   isRunning,
   totalProposals = 0,
+  enableLiveWeb = false,
   report = null,
 }) {
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -133,21 +134,68 @@ export function AgentTracePanel({
     );
 
     const lastStage = events.length > 0 ? events[events.length - 1].stage : null;
+    const isComplete =
+      !isRunning &&
+      (progress >= 100 ||
+        events.some((e) => e.stage === 'complete') ||
+        Boolean(report));
+    const liveWebUsed = report?.enable_live_web ?? enableLiveWeb;
+    const tableRows = report?.comparative_table || [];
+
+    const reportAlertsByStage = {
+      shield: tableRows.filter(
+        (r) =>
+          r.injection_report?.detected ||
+          r.discard_reasons?.some((d) => d.code === 'prompt_injection')
+      ).length,
+      arithmetic: tableRows.filter(
+        (r) =>
+          r.arithmetic?.passed === false ||
+          r.discard_reasons?.some((d) => d.code === 'arithmetic_error')
+      ).length,
+      hardware: tableRows.filter(
+        (r) =>
+          r.hardware?.passed === false ||
+          r.power?.passed === false ||
+          r.discard_reasons?.some(
+            (d) =>
+              d.code === 'hardware_incompatibility' ||
+              d.code === 'insufficient_power'
+          )
+      ).length,
+      market: tableRows.filter((r) =>
+        (r.market_references || []).some((m) => m.flagged_overprice)
+      ).length,
+    };
+
     const statusMap = {};
     for (const ps of PIPELINE_STAGES) {
       const stageEvents = events.filter((e) => ps.stages.includes(e.stage));
-      const alertsCount = stageEvents.filter(
+      const eventAlertsCount = stageEvents.filter(
         (e) => e.level === 'alert' || e.level === 'warning'
       ).length;
-      const hasCritical = stageEvents.some((e) => e.level === 'alert');
+      const eventCriticalCount = stageEvents.filter(
+        (e) => e.level === 'alert'
+      ).length;
+      const reportStageAlerts = reportAlertsByStage[ps.id] || 0;
+      const alertsCount = Math.max(eventAlertsCount, reportStageAlerts);
+      const hasCritical = eventCriticalCount > 0 || reportStageAlerts > 0;
       const isActive = isRunning && lastStage && ps.stages.includes(lastStage);
       const isDone =
-        stageEvents.length > 0 && (!isActive || progress >= 100 || !isRunning);
+        isComplete ||
+        (stageEvents.length > 0 && (!isActive || progress >= 100));
 
       let state = 'pending';
-      if (isActive) state = 'active';
-      else if (hasCritical) state = 'alert';
-      else if (isDone) state = 'done';
+      if (isActive) {
+        state = 'active';
+      } else if (ps.id === 'market') {
+        if (alertsCount > 0) state = 'warning';
+        else if (isDone) state = liveWebUsed ? 'done' : 'local';
+      } else if (hasCritical && ps.id !== 'tco') {
+        state = 'alert';
+      } else if (isDone) {
+        state = 'done';
+      }
 
       statusMap[ps.id] = {
         state,
@@ -161,7 +209,7 @@ export function AgentTracePanel({
       expectedTotal: totalFound,
       stageStatusMap: statusMap,
     };
-  }, [events, totalProposals, report, isRunning, progress]);
+  }, [events, totalProposals, enableLiveWeb, report, isRunning, progress]);
 
   if (!events.length && !isRunning) return null;
 
@@ -240,9 +288,13 @@ export function AgentTracePanel({
             info.state === 'active'
               ? 'bg-blue-50 border-blue-400 text-blue-900 ring-2 ring-blue-500/20 dark:bg-blue-600/20 dark:border-blue-500 dark:text-blue-100'
               : info.state === 'alert'
-              ? 'bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-500/15 dark:border-rose-500/40 dark:text-rose-200'
+              ? 'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-200'
+              : info.state === 'warning'
+              ? 'bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-200'
+              : info.state === 'local'
+              ? 'bg-sky-50 border-sky-200 text-sky-900 dark:bg-sky-500/10 dark:border-sky-500/30 dark:text-sky-200'
               : info.state === 'done'
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-200'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-500/15 dark:border-emerald-500/40 dark:text-emerald-200'
               : 'bg-slate-50 border-slate-200 text-slate-500 dark:bg-slate-950/60 dark:border-slate-800 dark:text-slate-500';
 
           return (
@@ -259,11 +311,13 @@ export function AgentTracePanel({
                 <div className="text-[11px] font-semibold leading-tight truncate" title={stage.label}>
                   {stage.label}
                 </div>
-                <div className="text-[10px] opacity-80">
+                <div className="text-[10px] opacity-90 font-medium">
                   {info.state === 'active'
                     ? 'En ejecución...'
-                    : info.state === 'alert'
+                    : info.state === 'alert' || info.state === 'warning'
                     ? `${info.alertsCount} alerta(s)`
+                    : info.state === 'local'
+                    ? 'Modo local'
                     : info.state === 'done'
                     ? info.alertsCount > 0
                       ? `Completado (${info.alertsCount} obs.)`

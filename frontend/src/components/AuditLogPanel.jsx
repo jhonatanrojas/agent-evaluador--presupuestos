@@ -89,7 +89,7 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
             : data?.chain_valid
             ? 'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-500/40'
             : data
-            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-500/50'
+            ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
             : 'bg-white dark:bg-slate-900/90 border-slate-200 dark:border-slate-800'
         }`}
       >

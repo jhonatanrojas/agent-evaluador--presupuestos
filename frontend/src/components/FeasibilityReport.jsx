@@ -34,6 +34,7 @@ import {
   MULTIMODAL_BADGE,
   PROTECTION_META,
   cleanText,
+  computeAccountingBreakdown,
   formatMoney,
   formatUsd,
   formatVes,
@@ -88,6 +89,18 @@ export function FeasibilityReport({
 
   const comparativeTable = report?.comparative_table || [];
   const discardVerdicts = report?.discard_verdicts || [];
+
+  const validRankById = useMemo(() => {
+    const map = {};
+    let idx = 1;
+    for (const row of comparativeTable) {
+      if (row.status === 'valid') {
+        map[row.proposal_id] = idx;
+        idx += 1;
+      }
+    }
+    return map;
+  }, [comparativeTable]);
 
   const { threatsCount, injectionCount, arithCount, hwPowerCount, auditDuration } =
     useMemo(() => {
@@ -346,7 +359,7 @@ export function FeasibilityReport({
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-200'
                 : statusFeedback.type === 'warn'
                 ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-200'
-                : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-500/10 dark:border-rose-500/30 dark:text-rose-200'
+                : 'bg-rose-50 border-rose-300 text-rose-900 font-semibold dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-200'
             }`}
           >
             <span>{statusFeedback.text}</span>
@@ -539,8 +552,11 @@ export function FeasibilityReport({
           </div>
         </section>
       ) : (
-        <section className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-500/40 rounded-2xl p-6 text-rose-800 dark:text-rose-200 font-medium">
-          Ninguna propuesta superó las 7 validaciones técnicas, aritméticas y de seguridad.
+        <section className="flex items-center gap-3 bg-rose-50 border border-rose-300 text-rose-900 font-semibold dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-200 rounded-2xl p-6 shadow-sm">
+          <AlertOctagon className="w-6 h-6 text-rose-700 dark:text-rose-300 shrink-0" />
+          <span>
+            Ninguna propuesta superó las 7 validaciones técnicas, aritméticas y de seguridad.
+          </span>
         </section>
       )}
 
@@ -585,8 +601,8 @@ export function FeasibilityReport({
                 <th className="py-3 px-3">Proveedor / Archivo</th>
                 <th className="py-3 px-3">Estado</th>
                 <th className="py-3 px-3 text-right">Declarado</th>
-                <th className="py-3 px-3 text-right">+ Fletes / Traslados</th>
-                <th className="py-3 px-3 text-right">+ Inst. / Recargos / IVA</th>
+                <th className="py-3 px-3 text-right">+ Fletes / Logística</th>
+                <th className="py-3 px-3 text-right">+ Recargos / IVA Adic.</th>
                 <th className="py-3 px-3 text-right">= Costo Total Real (TCO)</th>
                 <th className="py-3 px-3 text-right">Calidad Técnica</th>
                 <th className="py-3 px-3 text-right">Evidencia</th>
@@ -594,30 +610,42 @@ export function FeasibilityReport({
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
               {filteredRows.map((row) => {
-                const freight = row.shipping_freight_usd || 0;
-                const instRecTax =
-                  (row.installation_usd || 0) +
-                  (row.hidden_surcharges_usd || 0) +
-                  (row.taxes_usd || 0);
+                const validRank = validRankById[row.proposal_id] || null;
+                const acct = computeAccountingBreakdown(row);
                 const ext =
                   cleanText(row.source_format) || getExt(row.filename || '');
                 const fmtBadge = MULTIMODAL_BADGE[ext] || {
                   label: ext.toUpperCase() || 'DOC',
                   cls: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
                 };
-                const declaredVes = (row.declared_total_usd || 0) * bcvRate;
+                const declaredVes = acct.declared * bcvRate;
+                const hasArithDiff = Math.abs(acct.arithmeticAdj) > 0.02;
 
                 return (
                   <tr
                     key={row.proposal_id}
                     className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${
-                      row.rank_position === 1 && row.status === 'valid'
+                      validRank === 1
                         ? 'bg-emerald-50/40 dark:bg-emerald-500/5'
                         : ''
                     }`}
                   >
-                    <td className="py-3 px-3 font-mono font-bold text-slate-700 dark:text-slate-300">
-                      #{row.rank_position}
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {row.status === 'valid' ? (
+                        validRank === 1 ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold font-mono bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40">
+                            🏆 #1
+                          </span>
+                        ) : (
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                            #{validRank}
+                          </span>
+                        )
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-900 border border-rose-300 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800">
+                          🚫 Descalificada
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -646,31 +674,89 @@ export function FeasibilityReport({
                           <CheckCircle2 className="w-3.5 h-3.5" /> Válida
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-900 border border-rose-300 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800">
                           <XCircle className="w-3.5 h-3.5" /> Descartada
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-slate-700 dark:text-slate-300 text-xs">
-                      {formatMoney(row.declared_total_usd, declaredVes, currencyMode)}
+                    <td className="py-3 px-3 text-right font-mono text-slate-800 dark:text-slate-200 text-xs">
+                      <div className="font-semibold">
+                        {formatMoney(acct.declared, declaredVes, currencyMode)}
+                      </div>
+                      {hasArithDiff && (
+                        <div className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                          Suma ítems: {formatUsd(acct.declaredItemsSum)}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-slate-600 dark:text-slate-400 text-xs">
-                      {formatMoney(freight, freight * bcvRate, currencyMode)}
+                    <td className="py-3 px-3 text-right font-mono text-xs">
+                      {acct.unincludedFreight > 0 ? (
+                        <div>
+                          <div className="font-bold text-amber-700 dark:text-amber-300">
+                            +{formatMoney(acct.unincludedFreight, acct.unincludedFreight * bcvRate, currencyMode)}
+                          </div>
+                          <div className="text-[10px] text-amber-700/90 dark:text-amber-300/90">
+                            No declarado
+                          </div>
+                          {acct.includedLogistics > 0 && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Incluido ({formatUsd(acct.includedLogistics)})
+                            </div>
+                          )}
+                        </div>
+                      ) : acct.includedLogistics > 0 ? (
+                        <div className="text-slate-500 dark:text-slate-400">
+                          <div>Incluido ({formatMoney(acct.includedLogistics, acct.includedLogistics * bcvRate, currencyMode)})</div>
+                          <div className="text-[10px] opacity-80">Ya en declarado</div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500">
+                          {formatMoney(0, 0, currencyMode)}
+                        </span>
+                      )}
                     </td>
-                    <td
-                      className={`py-3 px-3 text-right font-mono text-xs ${
-                        instRecTax > 0
-                          ? 'text-amber-700 dark:text-amber-300 font-semibold'
-                          : 'text-slate-400 dark:text-slate-500'
-                      }`}
-                    >
-                      {formatMoney(instRecTax, instRecTax * bcvRate, currencyMode)}
+                    <td className="py-3 px-3 text-right font-mono text-xs">
+                      {acct.additionalRecTax > 0 || hasArithDiff ? (
+                        <div className="space-y-0.5">
+                          {acct.additionalRecTax > 0 && (
+                            <div className="font-bold text-amber-700 dark:text-amber-300">
+                              +{formatMoney(acct.additionalRecTax, acct.additionalRecTax * bcvRate, currencyMode)}
+                              {acct.taxes > 0 && (
+                                <span className="block text-[10px] font-normal">
+                                  Incl. IVA {formatUsd(acct.taxes)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {hasArithDiff && (
+                            <div className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                              {acct.arithmeticAdj > 0 ? `+${formatUsd(acct.arithmeticAdj)}` : formatUsd(acct.arithmeticAdj)} ajuste aritm.
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-500">
+                          {formatMoney(0, 0, currencyMode)}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3 text-right font-mono font-extrabold text-slate-900 dark:text-white text-xs">
                       <div>{formatMoney(row.tco_usd, row.tco_ves, currencyMode)}</div>
-                      {row.delta_vs_declared_usd > 0 && (
-                        <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                          +{formatUsd(row.delta_vs_declared_usd)} vs declarado
+                      {Math.abs(acct.netDelta) > 0.02 ? (
+                        <div
+                          className={`text-[10px] font-semibold ${
+                            acct.netDelta > 0
+                              ? 'text-amber-700 dark:text-amber-300'
+                              : 'text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {acct.netDelta > 0
+                            ? `+${formatUsd(acct.netDelta)} adicional`
+                            : `${formatUsd(acct.netDelta)} ajuste`}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                          Sin costos ocultos
                         </div>
                       )}
                     </td>
@@ -729,8 +815,8 @@ export function FeasibilityReport({
                         {cleanText(v.filename, v.proposal_id)}
                       </div>
                     </div>
-                    <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200 shrink-0">
-                      Puesto #{v.rank_position}
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-900 border border-rose-300 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-200 shrink-0">
+                      🚫 Descalificada
                     </span>
                   </div>
 
@@ -793,6 +879,9 @@ export function FeasibilityReport({
 
       <ProposalEvidenceDrawer
         proposal={selectedProposal}
+        validRank={
+          selectedProposal ? validRankById[selectedProposal.proposal_id] || null : null
+        }
         bcvRate={bcvRate}
         currencyMode={currencyMode}
         onClose={() => setSelectedProposal(null)}

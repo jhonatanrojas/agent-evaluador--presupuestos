@@ -89,30 +89,30 @@ export function HeaderBar({
     .join('') || 'US';
 
   return (
-    <header className="border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md sticky top-0 z-30 shadow-sm dark:shadow-none transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <header className="border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-30 shadow-sm dark:shadow-none transition-colors">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
         {/* Marca + Badges de Seguridad */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-blue-600/10 dark:bg-blue-600/20 border border-blue-200 dark:border-blue-500/40 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <ShieldCheck className="w-6 h-6" />
+        <div className="flex items-center gap-2.5 min-w-0 shrink">
+          <div className="w-9 h-9 rounded-xl bg-blue-600/10 dark:bg-blue-600/20 border border-blue-200 dark:border-blue-500/40 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
+            <ShieldCheck className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight truncate">
-                Agente Evaluador de Propuestas de Servicios
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                Agente Evaluador de Propuestas
               </h1>
-              <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30">
+              <span className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30 shrink-0">
                 <Cpu className="w-3 h-3" />
                 {health?.openrouter_configured ? 'OpenRouter Activo' : 'Determinista + BCV'}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+            <div className="flex flex-wrap items-center gap-1 mt-0.5">
               {SECURITY_BADGES.map((b) => (
                 <div key={b.id} className="relative group">
                   <span
                     tabIndex={0}
                     title={b.tip}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-help ${b.cls}`}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border cursor-help whitespace-nowrap ${b.cls}`}
                   >
                     {b.label}
                   </span>
@@ -128,7 +128,7 @@ export function HeaderBar({
         {/* Navegación principal */}
         <nav
           aria-label="Secciones principales"
-          className="flex items-center gap-1 bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800"
+          className="flex items-center gap-1 bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 shrink-0 order-3 lg:order-2 w-full lg:w-auto justify-center"
         >
           {TABS.map((t) => {
             const Icon = t.icon;
@@ -138,7 +138,7 @@ export function HeaderBar({
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                   active
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-white/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800/60'
@@ -152,7 +152,7 @@ export function HeaderBar({
         </nav>
 
         {/* Controles: Tema, Nueva, Sesión RBAC */}
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex items-center gap-1.5 text-xs ml-auto lg:ml-0 shrink-0 order-2 lg:order-3">
           <button
             type="button"
             onClick={onToggleTheme}
@@ -161,7 +161,7 @@ export function HeaderBar({
                 ? 'Cambiar a Modo Claro Institucional (ideal para proyector)'
                 : 'Cambiar a Modo Oscuro Cyber'
             }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-medium transition"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 font-medium transition whitespace-nowrap"
           >
             {theme === 'dark' ? (
               <>
@@ -180,7 +180,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={onReset}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 font-medium transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 font-medium transition whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Nueva</span>
@@ -192,12 +192,12 @@ export function HeaderBar({
               <button
                 type="button"
                 onClick={() => setMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700/80 dark:border-slate-700 dark:text-slate-100 transition shadow-sm dark:shadow-none"
+                className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700/80 dark:border-slate-700 dark:text-slate-100 transition shadow-sm dark:shadow-none whitespace-nowrap"
               >
-                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
                   {initials}
                 </span>
-                <span className="hidden md:inline font-semibold max-w-[140px] truncate">
+                <span className="hidden xl:inline font-semibold max-w-[110px] truncate">
                   {displayName}
                 </span>
                 <span
@@ -205,7 +205,7 @@ export function HeaderBar({
                 >
                   {roleInfo.badge}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
               {menuOpen && (

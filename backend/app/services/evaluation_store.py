@@ -1009,6 +1009,7 @@ class EvaluationManager:
             "duration_seconds": (
                 round(duration_seconds, 2) if duration_seconds is not None else None
             ),
+            "enable_live_web": job.enable_live_web,
             "processed_timestamps": processed_timestamps or [],
             "bcv_rate_usd_ves": float(bcv_rate),
             "project": {
