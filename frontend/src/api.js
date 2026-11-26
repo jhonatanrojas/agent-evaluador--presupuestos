@@ -132,6 +132,28 @@ export async function getProviderDetail(providerId) {
   return res.json();
 }
 
+export async function createProvider(payload) {
+  const res = await fetch(`${API_BASE}/providers`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo registrar el proveedor');
+  return body;
+}
+
+export async function updateProvider(providerId, payload) {
+  const res = await fetch(`${API_BASE}/providers/${providerId}`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo actualizar el proveedor');
+  return body;
+}
+
 export async function listAuditLogs() {
   const res = await fetch(`${API_BASE}/audit-logs`, { headers: authHeaders() });
   const body = await res.json().catch(() => ({}));
@@ -191,4 +213,8 @@ export function getXlsxDownloadUrl(evaluationId) {
 
 export function getCsvDownloadUrl(evaluationId) {
   return `${API_BASE}/reports/${evaluationId}/csv`;
+}
+
+export function getSalidaJsonDownloadUrl(evaluationId) {
+  return `${API_BASE}/reports/${evaluationId}/salida.json`;
 }

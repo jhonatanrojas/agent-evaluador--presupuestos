@@ -1,0 +1,167 @@
+export function cleanText(value, fallback = '') {
+  if (value === null || value === undefined) return fallback;
+  const s = String(value).trim();
+  if (!s) return fallback;
+  const low = s.toLowerCase();
+  if (low === 'none' || low === 'null' || low === 'undefined' || low === 'nan') {
+    return fallback;
+  }
+  return s;
+}
+
+export function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function formatUsd(amount) {
+  const n = safeNumber(amount, 0);
+  return `$${n.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatVes(amount) {
+  const n = safeNumber(amount, 0);
+  return `Bs. ${n.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatMoney(usd, ves, mode = 'usd') {
+  if (mode === 'ves') return formatVes(ves);
+  if (mode === 'dual') return `${formatUsd(usd)} · ${formatVes(ves)}`;
+  return formatUsd(usd);
+}
+
+export function formatFileSize(bytes) {
+  const n = safeNumber(bytes, 0);
+  if (n >= 1024 * 1024) {
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${Math.max(0.1, n / 1024).toFixed(1)} KB`;
+}
+
+export function formatDateTime(isoStr) {
+  const s = cleanText(isoStr);
+  if (!s) return 'Fecha no registrada';
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleString('es-VE', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function getExt(name) {
+  const clean = cleanText(name);
+  const idx = clean.lastIndexOf('.');
+  return idx >= 0 ? clean.slice(idx + 1).toLowerCase() : 'bin';
+}
+
+export const MULTIMODAL_BADGE = {
+  pdf: {
+    label: 'PDF',
+    hint: 'Digital / Escaneado',
+    cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+  },
+  xlsx: {
+    label: 'XLSX',
+    hint: 'Hoja de cálculo',
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+  },
+  jpg: {
+    label: 'JPG',
+    hint: 'Manuscrito / Foto',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+  },
+  jpeg: {
+    label: 'JPEG',
+    hint: 'Manuscrito / Foto',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+  },
+  png: {
+    label: 'PNG',
+    hint: 'Captura de Chat',
+    cls: 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30',
+  },
+};
+
+export const ROLE_META = {
+  cargador: {
+    badge: 'Analista',
+    fullLabel: 'Analista / Cargador',
+    permissions: 'Carga de TdR, ofertas y registro de proveedores.',
+    cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+  },
+  evaluador: {
+    badge: 'Evaluador',
+    fullLabel: 'Evaluador Técnico-Financiero',
+    permissions: 'Ejecución IA, notas de revisión y transición a comité.',
+    cls: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30',
+  },
+  aprobador: {
+    badge: 'Comité',
+    fullLabel: 'Comité Aprobador',
+    permissions: 'Adjudicación oficial, cierre y aprobación final.',
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+  },
+  auditor: {
+    badge: 'Auditor',
+    fullLabel: 'Auditor (Solo Lectura)',
+    permissions: 'Verificación de cadena SHA-256 e informes sin alteración.',
+    cls: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30',
+  },
+};
+
+export const DISCARD_CAUSE_META = {
+  prompt_injection: {
+    label: 'Manipulación IA / Prompt Injection',
+    icon: '🚨',
+    cls: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40',
+  },
+  hardware_incompatibility: {
+    label: 'Incompatibilidad Hardware',
+    icon: '🔌',
+    cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+  },
+  insufficient_power: {
+    label: 'Capacidad Eléctrica Insuficiente',
+    icon: '⚡',
+    cls: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40',
+  },
+  arithmetic_error: {
+    label: 'Error Aritmético',
+    icon: '🧮',
+    cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+  },
+  abusive_cost_or_terms: {
+    label: 'Sobreprecio / Condición Abusiva',
+    icon: '💸',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+  },
+  incomplete_scope: {
+    label: 'Alcance Incompleto',
+    icon: '📦',
+    cls: 'bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
+  },
+  obsolete_or_refurbished: {
+    label: 'Obsoleto / Reciclado',
+    icon: '♻️',
+    cls: 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-700/40 dark:text-slate-200 dark:border-slate-600',
+  },
+};
+
+export const PROTECTION_META = {
+  ups_pure_sine: 'UPS Onda Pura (Respaldo Activo)',
+  ups_interactive: 'UPS Interactivo con Respaldo',
+  avr_surge: 'Regulador AVR + Supresor',
+  avr: 'Regulador AVR Básico',
+  surge_only: 'Solo Supresor de Picos',
+  unknown: 'No especificada',
+};
