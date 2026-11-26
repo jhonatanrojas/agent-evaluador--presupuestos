@@ -676,7 +676,7 @@ class MultimodalIngestor:
                 if len(row_vals) >= 2:
                     k_lower = row_vals[0].lower()
                     val_b = row_vals[1]
-                    if "rif" in k_lower:
+                    if re.search(r"\brif\b", k_lower):
                         m_rif = _RIF_RE.search(val_b)
                         if m_rif:
                             provider_rif = m_rif.group(1).upper()

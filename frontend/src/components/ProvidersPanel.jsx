@@ -62,7 +62,7 @@ export function ProvidersPanel() {
                     RIF: {prov.rif || 'N/D'} • {prov.city || 'N/D'}
                   </div>
                 </div>
-                <div className="text-right text-xs font-mono">
+                <div className="text-right text-xs font-mono shrink-0">
                   <span className="text-emerald-300">{prov.valid_participations} vál.</span>{' '}
                   /{' '}
                   <span className="text-rose-300">{prov.discarded_participations} desc.</span>
