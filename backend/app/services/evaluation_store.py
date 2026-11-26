@@ -1,9 +1,8 @@
-"""Gestor cifrado de proyectos, evaluaciones asíncronas con SSE y reportes."""
+"""Gestor persistente y cifrado de proyectos, evaluaciones SSE, proveedores y bitácora."""
 
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -13,15 +12,12 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 from zoneinfo import ZoneInfo
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-
+from app.db.database import PlatformDatabase
 from app.models.audit import ProposalEvaluation
 from app.models.proposal import IngestedProposal, ProjectRequirement
 from app.security.vault import VaultService, sanitize_filename
 from app.services.deterministic_auditor import DeterministicAuditor
+from app.services.exporter import export_report_markdown, export_report_pdf
 from app.services.financial import FinancialNormalizer
 from app.services.ingestor import ALLOWED_EXTENSIONS, IngestionError, MultimodalIngestor
 from app.services.market_search import MarketPriceResearcher
@@ -29,10 +25,27 @@ from app.services.openrouter_client import OpenRouterClient
 from app.services.ranker import ProposalRanker
 
 CARACAS_TZ = ZoneInfo("America/Caracas")
+PROJECT_STATES = (
+    "En recepción",
+    "En evaluación",
+    "En revisión del comité",
+    "Adjudicado",
+    "Cerrado",
+)
 
 
 def _now_iso() -> str:
     return datetime.now(CARACAS_TZ).replace(microsecond=0).isoformat()
+
+
+def render_markdown_report(report: dict[str, Any]) -> str:
+    """Compatibilidad con exportador Markdown."""
+    return export_report_markdown(report)
+
+
+def render_pdf_report(report: dict[str, Any]) -> bytes:
+    """Compatibilidad con exportador PDF."""
+    return export_report_pdf(report)
 
 
 @dataclass
@@ -56,6 +69,8 @@ class ProjectRecord:
     bcv_rate_usd_ves: Decimal | None
     status: str
     created_at: str
+    created_by: str = "system"
+    adjudicated_proposal_id: str | None = None
     project_requirement: ProjectRequirement | None = None
     uploaded_proposals: list[UploadedProposalRef] = field(default_factory=list)
     evaluation_ids: list[str] = field(default_factory=list)
@@ -81,178 +96,83 @@ class EvaluationJob:
     _seq: int = 0
 
 
-def render_markdown_report(report: dict[str, Any]) -> str:
-    """Genera el Informe Ejecutivo de Factibilidad Financiera en Markdown."""
-    proj = report["project"]
-    rec = report.get("recommended")
-    table = report.get("comparative_table", [])
-    verdicts = report.get("discard_verdicts", [])
-
-    lines: list[str] = [
-        f"# Informe de Factibilidad Financiera — {proj['name']}",
-        "",
-        f"- **Ubicación de ejecución:** {proj['location']}",
-        f"- **Tasa oficial BCV aplicada:** Bs. {report['bcv_rate_usd_ves']} / USD",
-        f"- **Presupuesto referencial:** {('$' + str(proj['reference_budget_usd'])) if proj.get('reference_budget_usd') else 'No especificado (orientativo)'}",
-        f"- **Propuestas evaluadas:** {report['summary']['total']} ({report['summary']['valid_count']} válidas, {report['summary']['discarded_count']} descartadas)",
-        "",
-    ]
-
-    if rec:
-        lines.extend(
-            [
-                "## 1. Propuesta Recomendada #1",
-                "",
-                f"- **Proveedor:** {rec['provider_name']} (`{rec['proposal_id']}`)",
-                f"- **RIF / Ciudad:** {rec.get('provider_rif') or 'N/D'} — {rec.get('provider_city') or 'N/D'}",
-                f"- **Costo Total Real Ajustado (TCO):** **${rec['tco_usd']:,.2f} USD** (Bs. {rec['tco_ves']:,.2f})",
-                f"- **Puntaje Técnico Global:** **{rec['overall_score']:.1f} / 100**",
-                f"- **Fundamentación:** {rec['dictamen_summary']}",
-                "",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                "## 1. Propuesta Recomendada #1",
-                "",
-                "> Ninguna propuesta superó las 7 validaciones técnicas y financieras obligatorias.",
-                "",
-            ]
-        )
-
-    lines.extend(
-        [
-            "## 2. Tabla Comparativa (Declarado vs Costo Real Ajustado TCO)",
-            "",
-            "| Puesto | Proveedor | Estado | Declarado (USD) | Flete + Inst. | Recargos / Imp. | TCO Real (USD) | TCO (Bs. BCV) |",
-            "|---:|---|---|---:|---:|---:|---:|---:|",
-        ]
-    )
-    for row in table:
-        extra = row["hidden_surcharges_usd"] + row["taxes_usd"]
-        ship_inst = row["shipping_freight_usd"] + row["installation_usd"]
-        estado = "VÁLIDA" if row["status"] == "valid" else "DESCARTADA"
-        lines.append(
-            f"| #{row['rank_position']} | {row['provider_name']} | {estado} | "
-            f"${row['declared_total_usd']:,.2f} | ${ship_inst:,.2f} | ${extra:,.2f} | "
-            f"${row['tco_usd']:,.2f} | Bs. {row['tco_ves']:,.2f} |"
-        )
-
-    lines.extend(["", "## 3. Dictamen de Descarte y Observaciones", ""])
-    if not verdicts:
-        lines.append("Todas las propuestas evaluadas cumplieron los criterios técnicos y financieros.")
-    else:
-        for v in verdicts:
-            lines.append(f"### {v['provider_name']} (`{v['proposal_id']}`)")
-            for issue in v["reasons"]:
-                ev_txt = f" — *Evidencia:* `{issue['evidence']}`" if issue.get("evidence") else ""
-                lines.append(f"- **{issue['title']}:** {issue['detail']}{ev_txt}")
-            lines.append("")
-
-    return "\n".join(lines)
-
-
-def render_pdf_report(report: dict[str, Any]) -> bytes:
-    """Genera el Informe Ejecutivo en PDF en memoria usando ReportLab."""
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=letter, title="Informe de Factibilidad Financiera")
-    styles = getSampleStyleSheet()
-    story: list[Any] = []
-
-    proj = report["project"]
-    rec = report.get("recommended")
-
-    story.append(Paragraph("Informe de Factibilidad Financiera", styles["Title"]))
-    story.append(
-        Paragraph(
-            f"<b>Proyecto:</b> {proj['name']} | <b>Ubicación:</b> {proj['location']} | "
-            f"<b>Tasa BCV:</b> Bs. {report['bcv_rate_usd_ves']}/USD",
-            styles["Normal"],
-        )
-    )
-    story.append(Spacer(1, 12))
-
-    story.append(Paragraph("1. Propuesta Recomendada #1", styles["Heading2"]))
-    if rec:
-        story.append(
-            Paragraph(
-                f"<b>{rec['provider_name']}</b> ({rec['proposal_id']}) — "
-                f"TCO Real: <b>${rec['tco_usd']:,.2f} USD</b> (Bs. {rec['tco_ves']:,.2f}) — "
-                f"Puntaje: {rec['overall_score']:.1f}/100.<br/>{rec['dictamen_summary']}",
-                styles["Normal"],
-            )
-        )
-    else:
-        story.append(
-            Paragraph("Ninguna propuesta superó los criterios de validación.", styles["Normal"])
-        )
-    story.append(Spacer(1, 12))
-
-    story.append(Paragraph("2. Tabla Comparativa (Declarado vs TCO Real)", styles["Heading2"]))
-    table_data = [["#", "Proveedor", "Estado", "Declarado", "TCO USD", "TCO Bs."]]
-    for row in report.get("comparative_table", []):
-        table_data.append(
-            [
-                str(row["rank_position"]),
-                row["provider_name"][:32],
-                "VÁLIDA" if row["status"] == "valid" else "DESCARTADA",
-                f"${row['declared_total_usd']:,.2f}",
-                f"${row['tco_usd']:,.2f}",
-                f"{row['tco_ves']:,.2f}",
-            ]
-        )
-
-    pdf_table = Table(table_data, repeatRows=1)
-    pdf_table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
-            ]
-        )
-    )
-    story.append(pdf_table)
-    story.append(Spacer(1, 12))
-
-    verdicts = report.get("discard_verdicts", [])
-    if verdicts:
-        story.append(Paragraph("3. Dictamen de Descarte", styles["Heading2"]))
-        for v in verdicts:
-            reasons_txt = "<br/>".join(
-                f"• <b>{r['title']}:</b> {r['detail']}" for r in v["reasons"]
-            )
-            story.append(
-                Paragraph(
-                    f"<b>{v['provider_name']}</b> ({v['proposal_id']})<br/>{reasons_txt}",
-                    styles["Normal"],
-                )
-            )
-            story.append(Spacer(1, 6))
-
-    doc.build(story)
-    return buf.getvalue()
-
-
 class EvaluationManager:
-    """Coordina proyectos, cargas cifradas, evaluaciones SSE y reportes."""
+    """Coordina proyectos persistentes, evaluaciones SSE, proveedores y auditoría."""
 
     def __init__(
         self,
         vault: VaultService,
         openrouter_client: OpenRouterClient | None = None,
+        db: PlatformDatabase | None = None,
     ) -> None:
         self.vault = vault
         self.openrouter_client = openrouter_client
+        self.db = db or PlatformDatabase(
+            db_path=vault.storage_dir.parent / "app.db",
+            vault=vault,
+        )
         self.ingestor = MultimodalIngestor(
             vault=vault, openrouter_client=openrouter_client
         )
         self.financial_normalizer = FinancialNormalizer()
         self.projects: dict[str, ProjectRecord] = {}
         self.jobs: dict[str, EvaluationJob] = {}
+        self._load_persisted_state()
+
+    def _load_persisted_state(self) -> None:
+        """Recarga proyectos, cargas y evaluaciones previas desde SQLite."""
+        for p in self.db.load_all_projects():
+            req_dict = p.get("requirement")
+            req = (
+                ProjectRequirement.model_validate(req_dict)
+                if isinstance(req_dict, dict)
+                else None
+            )
+            uploads = [
+                UploadedProposalRef(
+                    filename=u["filename"],
+                    vault_blob_path=u["vault_blob_path"],
+                    sha256=u["sha256"],
+                    size_bytes=u["size_bytes"],
+                )
+                for u in p.get("uploads", [])
+            ]
+            eval_ids: list[str] = []
+            for ev in p.get("evaluations", []):
+                ev_id = ev["evaluation_id"]
+                eval_ids.append(ev_id)
+                self.jobs[ev_id] = EvaluationJob(
+                    evaluation_id=ev_id,
+                    project_id=p["project_id"],
+                    status=ev["status"],
+                    created_at=ev["created_at"],
+                    finished_at=ev["finished_at"],
+                    done=ev["status"] in {"completed", "failed"},
+                    report_vault_path=ev["report_vault_path"],
+                )
+
+            self.projects[p["project_id"]] = ProjectRecord(
+                project_id=p["project_id"],
+                name=p["name"],
+                location=p["location"],
+                reference_budget_usd=(
+                    Decimal(p["reference_budget_usd"])
+                    if p.get("reference_budget_usd")
+                    else None
+                ),
+                bcv_rate_usd_ves=(
+                    Decimal(p["bcv_rate_usd_ves"])
+                    if p.get("bcv_rate_usd_ves")
+                    else None
+                ),
+                status=p["status"],
+                created_at=p["created_at"],
+                created_by=p.get("created_by", "system"),
+                adjudicated_proposal_id=p.get("adjudicated_proposal_id"),
+                project_requirement=req,
+                uploaded_proposals=uploads,
+                evaluation_ids=eval_ids,
+            )
 
     async def create_project(
         self,
@@ -262,6 +182,8 @@ class EvaluationManager:
         bcv_rate_usd_ves: Decimal | None = None,
         project_pdf_bytes: bytes | None = None,
         project_filename: str = "proyecto.pdf",
+        actor_username: str = "system_demo",
+        actor_role: str = "aprobador",
     ) -> ProjectRecord:
         project_id = uuid.uuid4().hex[:12]
         req: ProjectRequirement | None = None
@@ -270,23 +192,53 @@ class EvaluationManager:
                 project_pdf_bytes, filename=project_filename
             )
 
+        created_at = _now_iso()
+        final_name = name.strip() or (req.title if req else "Evaluación de Propuestas")
+        final_location = location.strip() or (req.location if req else "Caracas")
+
         record = ProjectRecord(
             project_id=project_id,
-            name=name.strip() or (req.title if req else "Evaluación de Propuestas"),
-            location=location.strip() or (req.location if req else "Caracas"),
+            name=final_name,
+            location=final_location,
             reference_budget_usd=reference_budget_usd,
             bcv_rate_usd_ves=bcv_rate_usd_ves,
             status="En recepción",
-            created_at=_now_iso(),
+            created_at=created_at,
+            created_by=actor_username,
             project_requirement=req,
         )
         self.projects[project_id] = record
+        self.db.save_project(
+            project_id=project_id,
+            name=final_name,
+            location=final_location,
+            reference_budget_usd=(
+                str(reference_budget_usd) if reference_budget_usd is not None else None
+            ),
+            bcv_rate_usd_ves=(
+                str(bcv_rate_usd_ves) if bcv_rate_usd_ves is not None else None
+            ),
+            status="En recepción",
+            created_by=actor_username,
+            created_at=created_at,
+            requirement_dict=req.model_dump(mode="json") if req else None,
+        )
+        self.db.append_audit_log(
+            username=actor_username,
+            role=actor_role,
+            action="project.create",
+            resource_type="project",
+            resource_id=project_id,
+            details={"name": final_name, "location": final_location},
+        )
         return record
 
     def add_proposal_files(
         self,
         project_id: str,
         files: list[tuple[str, bytes]],
+        actor_username: str = "system_demo",
+        actor_role: str = "cargador",
     ) -> list[UploadedProposalRef]:
         project = self.projects.get(project_id)
         if project is None:
@@ -314,7 +266,23 @@ class EvaluationManager:
                 size_bytes=blob.size_bytes,
             )
             project.uploaded_proposals.append(ref)
+            self.db.add_upload(
+                project_id=project_id,
+                filename=safe_name,
+                vault_blob_path=blob.relative_path,
+                sha256=blob.sha256_plaintext,
+                size_bytes=blob.size_bytes,
+            )
             added.append(ref)
+
+        self.db.append_audit_log(
+            username=actor_username,
+            role=actor_role,
+            action="proposals.upload",
+            resource_type="project",
+            resource_id=project_id,
+            details={"files": [a.filename for a in added]},
+        )
         return added
 
     async def start_evaluation(
@@ -323,6 +291,8 @@ class EvaluationManager:
         enable_live_web: bool = False,
         use_llm_crosscheck: bool = False,
         bcv_rate_usd_ves: Decimal | None = None,
+        actor_username: str = "system_demo",
+        actor_role: str = "evaluador",
     ) -> EvaluationJob:
         project = self.projects.get(project_id)
         if project is None:
@@ -335,6 +305,16 @@ class EvaluationManager:
             project.bcv_rate_usd_ves = bcv_rate_usd_ves
         project.status = "En evaluación"
 
+        self.db.update_project_status(
+            project_id=project_id,
+            status="En evaluación",
+            bcv_rate_usd_ves=(
+                str(project.bcv_rate_usd_ves)
+                if project.bcv_rate_usd_ves is not None
+                else None
+            ),
+        )
+
         job = EvaluationJob(
             evaluation_id=evaluation_id,
             project_id=project_id,
@@ -344,8 +324,103 @@ class EvaluationManager:
         )
         self.jobs[evaluation_id] = job
         project.evaluation_ids.append(evaluation_id)
+        self.db.save_evaluation(
+            evaluation_id=evaluation_id,
+            project_id=project_id,
+            status="queued",
+            created_at=job.created_at,
+        )
+        self.db.append_audit_log(
+            username=actor_username,
+            role=actor_role,
+            action="evaluation.start",
+            resource_type="evaluation",
+            resource_id=evaluation_id,
+            details={"project_id": project_id, "proposals_count": len(project.uploaded_proposals)},
+        )
         asyncio.create_task(self._run_job(job))
         return job
+
+    def transition_project_status(
+        self,
+        project_id: str,
+        new_status: str,
+        actor_username: str,
+        actor_role: str,
+        adjudicated_proposal_id: str | None = None,
+        reason: str = "",
+    ) -> ProjectRecord:
+        project = self.projects.get(project_id)
+        if project is None:
+            raise KeyError(f"Proyecto no encontrado: {project_id}")
+        if new_status not in PROJECT_STATES:
+            raise ValueError(
+                f"Estado inválido '{new_status}'. Estados válidos: {PROJECT_STATES}"
+            )
+        prev_status = project.status
+        project.status = new_status
+        if adjudicated_proposal_id:
+            project.adjudicated_proposal_id = adjudicated_proposal_id
+
+        self.db.update_project_status(
+            project_id=project_id,
+            status=new_status,
+            adjudicated_proposal_id=project.adjudicated_proposal_id,
+        )
+        self.db.append_audit_log(
+            username=actor_username,
+            role=actor_role,
+            action="project.status_change",
+            resource_type="project",
+            resource_id=project_id,
+            details={
+                "from": prev_status,
+                "to": new_status,
+                "adjudicated_proposal_id": adjudicated_proposal_id,
+                "reason": reason,
+            },
+        )
+        return project
+
+    def add_human_review(
+        self,
+        evaluation_id: str,
+        proposal_id: str,
+        decision: str,
+        notes: str,
+        actor_username: str,
+        actor_role: str,
+    ) -> dict[str, Any]:
+        job = self.jobs.get(evaluation_id)
+        if job is None:
+            raise KeyError(f"Evaluación no encontrada: {evaluation_id}")
+        review = self.db.add_human_review(
+            evaluation_id=evaluation_id,
+            project_id=job.project_id,
+            proposal_id=proposal_id,
+            decision=decision,
+            notes=notes,
+            reviewer_username=actor_username,
+            reviewer_role=actor_role,
+        )
+        self.db.append_audit_log(
+            username=actor_username,
+            role=actor_role,
+            action="review.create",
+            resource_type="evaluation",
+            resource_id=evaluation_id,
+            details={
+                "review_id": review["review_id"],
+                "proposal_id": proposal_id,
+                "decision": decision,
+            },
+        )
+        return review
+
+    def list_human_reviews(self, evaluation_id: str) -> list[dict[str, Any]]:
+        if evaluation_id not in self.jobs:
+            raise KeyError(f"Evaluación no encontrada: {evaluation_id}")
+        return self.db.list_human_reviews(evaluation_id)
 
     def _emit_event(
         self,
@@ -454,9 +529,9 @@ class EvaluationManager:
                 progress_pct=12,
             )
 
-            evaluations: list[ProposalEvaluation] = []
             sem = asyncio.Semaphore(4)
             completed_count = 0
+            ingested_by_id: dict[str, IngestedProposal] = {}
 
             async def _process_ref(ref: UploadedProposalRef) -> ProposalEvaluation:
                 nonlocal completed_count
@@ -465,6 +540,7 @@ class EvaluationManager:
                     prop: IngestedProposal = await self.ingestor.ingest_proposal(
                         raw_bytes, filename=ref.filename
                     )
+                    ingested_by_id[prop.proposal_id] = prop
 
                     if prop.injection_report.auto_discard:
                         self._emit_event(
@@ -540,11 +616,38 @@ class EvaluationManager:
                 stage="ranking",
                 level="success",
                 message="Ranking técnico-financiero completado (válidas ordenadas, descartadas al final).",
-                progress_pct=94,
+                progress_pct=92,
             )
 
-            report = self._build_report_payload(project, job, ranked, bcv_rate)
-            report["markdown_report"] = render_markdown_report(report)
+            # Registrar proveedores y generar alertas de antecedentes
+            provider_records: dict[str, dict[str, Any]] = {}
+            for ev in ranked:
+                prop = ingested_by_id.get(ev.proposal_id)
+                contact = prop.provider_contact if prop else ""
+                prov_data = self.db.record_provider_participation(
+                    name=ev.provider_name,
+                    rif=ev.provider_rif,
+                    city=ev.provider_city,
+                    contact=contact,
+                    project_id=project.project_id,
+                    evaluation_id=job.evaluation_id,
+                    proposal_id=ev.proposal_id,
+                    status=ev.status,
+                    tco_usd=str(ev.financial.tco_usd),
+                    discard_codes=[r.code for r in ev.discard_reasons],
+                )
+                provider_records[ev.proposal_id] = prov_data
+
+            project.status = "En revisión del comité"
+            self.db.update_project_status(
+                project_id=project.project_id,
+                status="En revisión del comité",
+            )
+
+            report = self._build_report_payload(
+                project, job, ranked, bcv_rate, provider_records
+            )
+            report["markdown_report"] = export_report_markdown(report)
 
             blob = self.vault.store_encrypted_file(
                 data=json.dumps(report, ensure_ascii=False).encode("utf-8"),
@@ -555,7 +658,31 @@ class EvaluationManager:
             job._report_cache = report
             job.status = "completed"
             job.finished_at = _now_iso()
-            project.status = "En revisión del comité"
+
+            rec_id = report["recommended"]["proposal_id"] if report.get("recommended") else None
+            self.db.finish_evaluation(
+                evaluation_id=job.evaluation_id,
+                status="completed",
+                report_vault_path=blob.relative_path,
+                recommended_proposal_id=rec_id,
+                valid_count=report["summary"]["valid_count"],
+                discarded_count=report["summary"]["discarded_count"],
+                bcv_rate_usd_ves=str(bcv_rate),
+                finished_at=job.finished_at,
+            )
+            self.db.append_audit_log(
+                username="agente_ia",
+                role="sistema",
+                action="evaluation.complete",
+                resource_type="evaluation",
+                resource_id=job.evaluation_id,
+                details={
+                    "project_id": project.project_id,
+                    "valid_count": report["summary"]["valid_count"],
+                    "discarded_count": report["summary"]["discarded_count"],
+                    "recommended": rec_id,
+                },
+            )
 
             top_msg = (
                 f"Recomendada #1: {report['recommended']['provider_name']} "
@@ -580,6 +707,17 @@ class EvaluationManager:
             job.error_message = str(exc)
             job.finished_at = _now_iso()
             project.status = "En recepción"
+            self.db.update_project_status(project.project_id, "En recepción")
+            self.db.finish_evaluation(
+                evaluation_id=job.evaluation_id,
+                status="failed",
+                report_vault_path=None,
+                recommended_proposal_id=None,
+                valid_count=0,
+                discarded_count=0,
+                bcv_rate_usd_ves=None,
+                finished_at=job.finished_at,
+            )
             self._emit_event(
                 job,
                 event_type="error",
@@ -597,9 +735,11 @@ class EvaluationManager:
         job: EvaluationJob,
         ranked: list[ProposalEvaluation],
         bcv_rate: Decimal,
+        provider_records: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         valid_evals = [e for e in ranked if e.status == "valid"]
         discarded_evals = [e for e in ranked if e.status == "discarded"]
+        prov_map = provider_records or {}
 
         recommended = None
         if valid_evals:
@@ -624,6 +764,7 @@ class EvaluationManager:
             declared = float(ev.financial.declared_total_usd)
             tco = float(ev.financial.tco_usd)
             delta = round(tco - declared, 2)
+            prov_info = prov_map.get(ev.proposal_id, {})
             comparative_table.append(
                 {
                     "rank_position": ev.rank_position,
@@ -632,6 +773,8 @@ class EvaluationManager:
                     "provider_name": ev.provider_name,
                     "provider_rif": ev.provider_rif,
                     "provider_city": ev.provider_city,
+                    "provider_id": prov_info.get("provider_id"),
+                    "provider_alerts": prov_info.get("alerts", []),
                     "status": ev.status,
                     "currency_original": ev.financial.currency_original,
                     "declared_total_usd": declared,
@@ -680,6 +823,7 @@ class EvaluationManager:
                     else None
                 ),
                 "status": project.status,
+                "adjudicated_proposal_id": project.adjudicated_proposal_id,
             },
             "summary": {
                 "total": len(ranked),

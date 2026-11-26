@@ -3,12 +3,20 @@ import {
   Award,
   Download,
   FileText,
+  FileSpreadsheet,
   XCircle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ShieldAlert,
 } from 'lucide-react';
-import { getMarkdownDownloadUrl, getPdfDownloadUrl } from '../api';
+import {
+  getCsvDownloadUrl,
+  getMarkdownDownloadUrl,
+  getPdfDownloadUrl,
+  getXlsxDownloadUrl,
+} from '../api';
+import { RagAndReviewPanel } from './RagAndReviewPanel';
 
 function ScoreBar({ label, value }) {
   return (
@@ -27,7 +35,7 @@ function ScoreBar({ label, value }) {
   );
 }
 
-export function FeasibilityReport({ report }) {
+export function FeasibilityReport({ report, currentUser }) {
   const [filter, setFilter] = useState('all');
   const [expandedId, setExpandedId] = useState(null);
 
@@ -44,7 +52,6 @@ export function FeasibilityReport({ report }) {
 
   return (
     <div className="space-y-6">
-      {/* Cabecera de acciones y descarga */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-5">
         <div>
           <span className="text-xs uppercase tracking-wider text-blue-400 font-semibold">
@@ -52,30 +59,42 @@ export function FeasibilityReport({ report }) {
           </span>
           <h2 className="text-xl font-bold text-white mt-0.5">{project.name}</h2>
           <p className="text-xs text-slate-400 mt-1">
-            {project.location} • Tasa BCV: Bs. {report.bcv_rate_usd_ves}/USD •{' '}
+            {project.location} • Estado: {project.status} • Tasa BCV: Bs. {report.bcv_rate_usd_ves}/USD •{' '}
             {summary.valid_count} válida(s) / {summary.discarded_count} descartada(s)
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap gap-2">
           <a
             href={getPdfDownloadUrl(evaluation_id)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition"
           >
             <Download className="w-4 h-4" />
-            Exportar PDF
+            PDF Comité
+          </a>
+          <a
+            href={getXlsxDownloadUrl(evaluation_id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Excel (.xlsx)
+          </a>
+          <a
+            href={getCsvDownloadUrl(evaluation_id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium border border-slate-700 transition"
+          >
+            CSV
           </a>
           <a
             href={getMarkdownDownloadUrl(evaluation_id)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium border border-slate-700 transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium border border-slate-700 transition"
           >
             <FileText className="w-4 h-4" />
-            Exportar Markdown
+            Markdown
           </a>
         </div>
       </div>
 
-      {/* Propuesta Recomendada #1 */}
       {recommended ? (
         <section className="bg-gradient-to-br from-emerald-950/60 via-slate-900 to-slate-900 border border-emerald-500/40 rounded-2xl p-6 shadow-xl">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -135,7 +154,6 @@ export function FeasibilityReport({ report }) {
         </section>
       )}
 
-      {/* Tabla Comparativa Declarado vs TCO Real */}
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-semibold text-white">
@@ -190,7 +208,15 @@ export function FeasibilityReport({ report }) {
                         #{row.rank_position}
                       </td>
                       <td className="py-3 px-3">
-                        <div className="font-medium text-white">{row.provider_name}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-white">{row.provider_name}</span>
+                          {row.provider_alerts?.length > 0 && (
+                            <ShieldAlert
+                              className="w-4 h-4 text-rose-400 shrink-0"
+                              title={row.provider_alerts.map((a) => a.message).join(' | ')}
+                            />
+                          )}
+                        </div>
                         <div className="text-xs text-slate-500 font-mono">
                           {row.proposal_id}
                         </div>
@@ -281,7 +307,6 @@ export function FeasibilityReport({ report }) {
         </div>
       </section>
 
-      {/* Dictamen de Descarte */}
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl">
         <h3 className="text-base font-semibold text-white">
           Dictamen Detallado de Descarte ({discard_verdicts.length})
@@ -316,6 +341,12 @@ export function FeasibilityReport({ report }) {
           </div>
         )}
       </section>
+
+      <RagAndReviewPanel
+        evaluationId={evaluation_id}
+        comparativeTable={comparative_table}
+        currentUser={currentUser}
+      />
     </div>
   );
 }

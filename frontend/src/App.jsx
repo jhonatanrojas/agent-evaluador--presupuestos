@@ -2,16 +2,26 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   checkHealth,
   fetchReport,
+  getMe,
   runEvaluationFormData,
+  setStoredToken,
   subscribeEvaluationStream,
 } from './api';
 import { HeaderBar } from './components/HeaderBar';
 import { UploadWorkspace } from './components/UploadWorkspace';
 import { AgentTracePanel } from './components/AgentTracePanel';
 import { FeasibilityReport } from './components/FeasibilityReport';
+import { LoginModal } from './components/LoginModal';
+import { ProjectsPanel } from './components/ProjectsPanel';
+import { ProvidersPanel } from './components/ProvidersPanel';
+import { AuditLogPanel } from './components/AuditLogPanel';
 
 export default function App() {
   const [health, setHealth] = useState(null);
+  const [activeTab, setActiveTab] = useState('evaluate');
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loginOpen, setLoginOpen] = useState(false);
+
   const [projectName, setProjectName] = useState('Dotación de Laboratorio de Computación');
   const [location, setLocation] = useState('La Hoyada, Caracas');
   const [budget, setBudget] = useState('');
@@ -32,11 +42,19 @@ export default function App() {
     checkHealth()
       .then(setHealth)
       .catch(() => setHealth(null));
+    getMe()
+      .then(setCurrentUser)
+      .catch(() => setCurrentUser(null));
 
     return () => {
       unsubscribeRef.current?.();
     };
   }, []);
+
+  const handleLogout = () => {
+    setStoredToken('');
+    setCurrentUser(null);
+  };
 
   const handleReset = () => {
     unsubscribeRef.current?.();
@@ -45,6 +63,21 @@ export default function App() {
     setTraceEvents([]);
     setProgress(0);
     setReport(null);
+  };
+
+  const handleOpenEvaluation = async (evaluationId) => {
+    setError('');
+    try {
+      const res = await fetchReport(evaluationId);
+      if (res.status === 200) {
+        setTraceEvents(res.data.trace_events || []);
+        setProgress(100);
+        setReport(res.data);
+        setActiveTab('evaluate');
+      }
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -107,41 +140,67 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <HeaderBar
         health={health}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        currentUser={currentUser}
+        onOpenLogin={() => setLoginOpen(true)}
+        onLogout={handleLogout}
         onReset={handleReset}
         showReset={Boolean(report || traceEvents.length > 0)}
       />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-        {!report && (
-          <UploadWorkspace
-            projectName={projectName}
-            setProjectName={setProjectName}
-            location={location}
-            setLocation={setLocation}
-            budget={budget}
-            setBudget={setBudget}
-            bcvRate={bcvRate}
-            setBcvRate={setBcvRate}
-            projectFile={projectFile}
-            setProjectFile={setProjectFile}
-            proposalFiles={proposalFiles}
-            setProposalFiles={setProposalFiles}
-            enableLiveWeb={enableLiveWeb}
-            setEnableLiveWeb={setEnableLiveWeb}
-            isRunning={isRunning}
-            error={error}
-            onSubmit={handleSubmit}
+        {activeTab === 'evaluate' && (
+          <>
+            {!report && (
+              <UploadWorkspace
+                projectName={projectName}
+                setProjectName={setProjectName}
+                location={location}
+                setLocation={setLocation}
+                budget={budget}
+                setBudget={setBudget}
+                bcvRate={bcvRate}
+                setBcvRate={setBcvRate}
+                projectFile={projectFile}
+                setProjectFile={setProjectFile}
+                proposalFiles={proposalFiles}
+                setProposalFiles={setProposalFiles}
+                enableLiveWeb={enableLiveWeb}
+                setEnableLiveWeb={setEnableLiveWeb}
+                isRunning={isRunning}
+                error={error}
+                onSubmit={handleSubmit}
+              />
+            )}
+
+            <AgentTracePanel
+              events={traceEvents}
+              progress={progress}
+              isRunning={isRunning}
+            />
+
+            <FeasibilityReport report={report} currentUser={currentUser} />
+          </>
+        )}
+
+        {activeTab === 'projects' && (
+          <ProjectsPanel
+            currentUser={currentUser}
+            onOpenEvaluation={handleOpenEvaluation}
           />
         )}
 
-        <AgentTracePanel
-          events={traceEvents}
-          progress={progress}
-          isRunning={isRunning}
-        />
+        {activeTab === 'providers' && <ProvidersPanel />}
 
-        <FeasibilityReport report={report} />
+        {activeTab === 'audit' && <AuditLogPanel currentUser={currentUser} />}
       </main>
+
+      <LoginModal
+        isOpen={loginOpen}
+        onClose={() => setLoginOpen(false)}
+        onSuccess={setCurrentUser}
+      />
     </div>
   );
 }

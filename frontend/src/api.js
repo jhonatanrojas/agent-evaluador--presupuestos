@@ -1,4 +1,22 @@
 const API_BASE = '/api/v1';
+const TOKEN_KEY = 'propuesta_servicios_jwt';
+
+export function getStoredToken() {
+  return window.localStorage.getItem(TOKEN_KEY) || '';
+}
+
+export function setStoredToken(token) {
+  if (token) {
+    window.localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    window.localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+function authHeaders(extra = {}) {
+  const token = getStoredToken();
+  return token ? { Authorization: `Bearer ${token}`, ...extra } : { ...extra };
+}
 
 export async function checkHealth() {
   const res = await fetch(`${API_BASE}/health`);
@@ -6,15 +24,50 @@ export async function checkHealth() {
   return res.json();
 }
 
+export async function loginUser(username, password) {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'Error al iniciar sesión');
+  setStoredToken(body.access_token);
+  return body;
+}
+
+export async function getMe() {
+  const token = getStoredToken();
+  if (!token) return null;
+  const res = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders() });
+  if (!res.ok) {
+    setStoredToken('');
+    return null;
+  }
+  return res.json();
+}
+
 export async function listProjects() {
-  const res = await fetch(`${API_BASE}/projects`);
+  const res = await fetch(`${API_BASE}/projects`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Error cargando proyectos');
   return res.json();
+}
+
+export async function updateProjectStatus(projectId, payload) {
+  const res = await fetch(`${API_BASE}/projects/${projectId}/status`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo actualizar estado');
+  return body;
 }
 
 export async function runEvaluationFormData(formData) {
   const res = await fetch(`${API_BASE}/evaluations/run`, {
     method: 'POST',
+    headers: authHeaders(),
     body: formData,
   });
   if (!res.ok) {
@@ -25,7 +78,9 @@ export async function runEvaluationFormData(formData) {
 }
 
 export async function fetchReport(evaluationId) {
-  const res = await fetch(`${API_BASE}/reports/${evaluationId}`);
+  const res = await fetch(`${API_BASE}/reports/${evaluationId}`, {
+    headers: authHeaders(),
+  });
   if (!res.ok && res.status !== 202) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail || 'No se pudo obtener el informe');
@@ -33,15 +88,65 @@ export async function fetchReport(evaluationId) {
   return { status: res.status, data: await res.json() };
 }
 
+export async function listReviews(evaluationId) {
+  const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/reviews`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Error obteniendo revisiones');
+  return res.json();
+}
+
+export async function createReview(evaluationId, payload) {
+  const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/reviews`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo registrar la revisión');
+  return body;
+}
+
+export async function askRagChat(evaluationId, question) {
+  const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/chat`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ question }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'Error en consulta documental');
+  return body;
+}
+
+export async function listProviders() {
+  const res = await fetch(`${API_BASE}/providers`, { headers: authHeaders() });
+  if (!res.ok) throw new Error('Error cargando proveedores');
+  return res.json();
+}
+
+export async function getProviderDetail(providerId) {
+  const res = await fetch(`${API_BASE}/providers/${providerId}`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Error cargando historial del proveedor');
+  return res.json();
+}
+
+export async function listAuditLogs() {
+  const res = await fetch(`${API_BASE}/audit-logs`, { headers: authHeaders() });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'Inicie sesión para consultar la bitácora');
+  return body;
+}
+
 export function subscribeEvaluationStream(evaluationId, { onTrace, onComplete, onError }) {
   const source = new EventSource(`${API_BASE}/evaluations/${evaluationId}/stream`);
 
   source.addEventListener('trace', (ev) => {
     try {
-      const parsed = JSON.parse(ev.data);
-      onTrace?.(parsed);
+      onTrace?.(JSON.parse(ev.data));
     } catch {
-      // ignore malformed event
+      // ignore
     }
   });
 
@@ -78,4 +183,12 @@ export function getPdfDownloadUrl(evaluationId) {
 
 export function getMarkdownDownloadUrl(evaluationId) {
   return `${API_BASE}/reports/${evaluationId}/markdown`;
+}
+
+export function getXlsxDownloadUrl(evaluationId) {
+  return `${API_BASE}/reports/${evaluationId}/xlsx`;
+}
+
+export function getCsvDownloadUrl(evaluationId) {
+  return `${API_BASE}/reports/${evaluationId}/csv`;
 }

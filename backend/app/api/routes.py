@@ -1,22 +1,67 @@
-"""Rutas REST y SSE (v1) para proyectos, evaluaciones y reportes."""
+"""Rutas REST y SSE (v1) para proyectos, RBAC, proveedores, exportes y RAG."""
 
 from __future__ import annotations
 
 import json
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import ConfigDict
 
-from app.services.evaluation_store import (
-    EvaluationManager,
-    render_markdown_report,
-    render_pdf_report,
+from app.models.proposal import StrictModel
+from app.security.auth_rbac import (
+    ROLE_LABELS,
+    authenticate_user,
+    create_access_token,
+    resolve_request_user,
+)
+from app.services.evaluation_store import EvaluationManager
+from app.services.exporter import (
+    export_report_csv,
+    export_report_markdown,
+    export_report_pdf,
+    export_report_xlsx,
 )
 from app.services.ingestor import IngestionError
 
 api_router = APIRouter(prefix="/api/v1", tags=["evaluations"])
+
+
+class LoginRequest(StrictModel):
+    username: str
+    password: str
+
+
+class ProjectStatusUpdateRequest(StrictModel):
+    status: Literal[
+        "En recepción",
+        "En evaluación",
+        "En revisión del comité",
+        "Adjudicado",
+        "Cerrado",
+    ]
+    adjudicated_proposal_id: str | None = None
+    reason: str = ""
+
+
+class HumanReviewRequest(StrictModel):
+    proposal_id: str
+    decision: Literal["Confirmar", "Observar", "Ajustar", "Rechazar"]
+    notes: str = ""
+
+
+class ProviderUpdateRequest(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str | None = None
+    rif: str | None = None
+    city: str | None = None
+    contact: str | None = None
+
+
+class RagChatRequest(StrictModel):
+    question: str
 
 
 def _manager(request: Request) -> EvaluationManager:
@@ -36,6 +81,63 @@ def _parse_optional_decimal(raw: str | None) -> Decimal | None:
         ) from exc
 
 
+# --- Autenticación y RBAC ---
+@api_router.post("/auth/login")
+async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
+    mgr = _manager(request)
+    user = authenticate_user(mgr.db, body.username, body.password)
+    if user is None:
+        mgr.db.append_audit_log(
+            username=body.username,
+            role="anonymous",
+            action="auth.login_failed",
+            resource_type="auth",
+            resource_id=body.username,
+            details={},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuario o contraseña incorrectos.",
+        )
+
+    token = create_access_token(
+        username=user.username,
+        full_name=user.full_name,
+        role=user.role,
+        secret_key=request.app.state.jwt_secret,
+    )
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="auth.login",
+        resource_type="auth",
+        resource_id=user.username,
+        details={"role": user.role},
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "username": user.username,
+            "full_name": user.full_name,
+            "role": user.role,
+            "role_label": ROLE_LABELS.get(user.role, user.role),
+        },
+    }
+
+
+@api_router.get("/auth/me")
+async def auth_me(request: Request) -> dict[str, Any]:
+    user = resolve_request_user(request, require_auth=True)
+    return {
+        "username": user.username,
+        "full_name": user.full_name,
+        "role": user.role,
+        "role_label": ROLE_LABELS.get(user.role, user.role),
+    }
+
+
+# --- Proyectos y Estados ---
 @api_router.post("/projects", status_code=status.HTTP_201_CREATED)
 async def create_project(
     request: Request,
@@ -45,6 +147,9 @@ async def create_project(
     bcv_rate_usd_ves: str | None = Form(None),
     project_file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+    )
     mgr = _manager(request)
     pdf_bytes = await project_file.read() if project_file is not None else None
     pdf_name = project_file.filename if project_file is not None else "proyecto.pdf"
@@ -57,6 +162,8 @@ async def create_project(
             bcv_rate_usd_ves=_parse_optional_decimal(bcv_rate_usd_ves),
             project_pdf_bytes=pdf_bytes,
             project_filename=pdf_name or "proyecto.pdf",
+            actor_username=user.username,
+            actor_role=user.role,
         )
     except IngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -82,6 +189,7 @@ async def create_project(
 
 @api_router.get("/projects")
 async def list_projects(request: Request) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
     mgr = _manager(request)
     items = [
         {
@@ -89,6 +197,8 @@ async def list_projects(request: Request) -> dict[str, Any]:
             "name": p.name,
             "location": p.location,
             "status": p.status,
+            "adjudicated_proposal_id": p.adjudicated_proposal_id,
+            "created_by": p.created_by,
             "created_at": p.created_at,
             "proposals_count": len(p.uploaded_proposals),
             "evaluation_ids": p.evaluation_ids,
@@ -100,6 +210,7 @@ async def list_projects(request: Request) -> dict[str, Any]:
 
 @api_router.get("/projects/{project_id}")
 async def get_project(request: Request, project_id: str) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
     mgr = _manager(request)
     project = mgr.projects.get(project_id)
     if project is None:
@@ -114,6 +225,8 @@ async def get_project(request: Request, project_id: str) -> dict[str, Any]:
             else None
         ),
         "status": project.status,
+        "adjudicated_proposal_id": project.adjudicated_proposal_id,
+        "created_by": project.created_by,
         "created_at": project.created_at,
         "uploaded_proposals": [
             {"filename": u.filename, "size_bytes": u.size_bytes, "sha256": u.sha256}
@@ -123,22 +236,66 @@ async def get_project(request: Request, project_id: str) -> dict[str, Any]:
     }
 
 
+@api_router.patch("/projects/{project_id}/status")
+async def update_project_status(
+    request: Request,
+    project_id: str,
+    body: ProjectStatusUpdateRequest,
+) -> dict[str, Any]:
+    if body.status in {"Adjudicado", "Cerrado"}:
+        allowed_roles = ("aprobador",)
+    else:
+        allowed_roles = ("evaluador", "aprobador")
+
+    user = resolve_request_user(
+        request, required_roles=allowed_roles, require_auth=True
+    )
+    mgr = _manager(request)
+    try:
+        updated = mgr.transition_project_status(
+            project_id=project_id,
+            new_status=body.status,
+            actor_username=user.username,
+            actor_role=user.role,
+            adjudicated_proposal_id=body.adjudicated_proposal_id,
+            reason=body.reason,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "project_id": updated.project_id,
+        "status": updated.status,
+        "adjudicated_proposal_id": updated.adjudicated_proposal_id,
+    }
+
+
 @api_router.post("/projects/{project_id}/proposals")
 async def upload_proposals(
     request: Request,
     project_id: str,
     files: list[UploadFile] = File(...),
 ) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+    )
     mgr = _manager(request)
     if project_id not in mgr.projects:
         raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
 
-    loaded: list[tuple[str, bytes]] = []
-    for f in files:
-        loaded.append((f.filename or "propuesta.bin", await f.read()))
+    loaded: list[tuple[str, bytes]] = [
+        (f.filename or "propuesta.bin", await f.read()) for f in files
+    ]
 
     try:
-        refs = mgr.add_proposal_files(project_id, loaded)
+        refs = mgr.add_proposal_files(
+            project_id,
+            loaded,
+            actor_username=user.username,
+            actor_role=user.role,
+        )
     except IngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -151,6 +308,7 @@ async def upload_proposals(
     }
 
 
+# --- Evaluaciones, SSE y Revisión Humana ---
 @api_router.post("/evaluations/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_evaluation(
     request: Request,
@@ -164,6 +322,9 @@ async def run_evaluation(
     project_file: UploadFile | None = File(None),
     proposals: list[UploadFile] = File(default=[]),
 ) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("evaluador", "aprobador"), require_auth=False
+    )
     mgr = _manager(request)
     bcv_dec = _parse_optional_decimal(bcv_rate_usd_ves)
 
@@ -184,18 +345,27 @@ async def run_evaluation(
                 bcv_rate_usd_ves=bcv_dec,
                 project_pdf_bytes=pdf_bytes,
                 project_filename=pdf_name or "proyecto.pdf",
+                actor_username=user.username,
+                actor_role=user.role,
             )
             target_project_id = project.project_id
 
         if proposals:
             loaded = [(f.filename or "propuesta.bin", await f.read()) for f in proposals]
-            mgr.add_proposal_files(target_project_id, loaded)
+            mgr.add_proposal_files(
+                target_project_id,
+                loaded,
+                actor_username=user.username,
+                actor_role=user.role,
+            )
 
         job = await mgr.start_evaluation(
             project_id=target_project_id,
             enable_live_web=enable_live_web,
             use_llm_crosscheck=use_llm_crosscheck,
             bcv_rate_usd_ves=bcv_dec,
+            actor_username=user.username,
+            actor_role=user.role,
         )
     except IngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -234,8 +404,112 @@ async def stream_evaluation_events(
     )
 
 
+@api_router.post(
+    "/evaluations/{evaluation_id}/reviews",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_human_review(
+    request: Request,
+    evaluation_id: str,
+    body: HumanReviewRequest,
+) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("evaluador", "aprobador"), require_auth=True
+    )
+    mgr = _manager(request)
+    try:
+        review = mgr.add_human_review(
+            evaluation_id=evaluation_id,
+            proposal_id=body.proposal_id,
+            decision=body.decision,
+            notes=body.notes,
+            actor_username=user.username,
+            actor_role=user.role,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return review
+
+
+@api_router.get("/evaluations/{evaluation_id}/reviews")
+async def get_human_reviews(request: Request, evaluation_id: str) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
+    mgr = _manager(request)
+    try:
+        reviews = mgr.list_human_reviews(evaluation_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"reviews": reviews}
+
+
+@api_router.post("/evaluations/{evaluation_id}/chat")
+async def chat_with_documents(
+    request: Request,
+    evaluation_id: str,
+    body: RagChatRequest,
+) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
+    mgr = _manager(request)
+    if evaluation_id not in mgr.jobs:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="La evaluación aún no finaliza.")
+    return await request.app.state.rag_chat.answer_question(body.question, report)
+
+
+# --- Directorio y Antecedentes de Proveedores ---
+@api_router.get("/providers")
+async def list_providers(request: Request) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
+    mgr = _manager(request)
+    return {"providers": mgr.db.list_providers()}
+
+
+@api_router.get("/providers/{provider_id}")
+async def get_provider_detail(request: Request, provider_id: str) -> dict[str, Any]:
+    resolve_request_user(request, require_auth=False)
+    mgr = _manager(request)
+    detail = mgr.db.get_provider_detail(provider_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Proveedor no encontrado.")
+    return detail
+
+
+@api_router.patch("/providers/{provider_id}")
+async def update_provider(
+    request: Request,
+    provider_id: str,
+    body: ProviderUpdateRequest,
+) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=True
+    )
+    mgr = _manager(request)
+    updated = mgr.db.update_provider(
+        provider_id=provider_id,
+        name=body.name,
+        rif=body.rif,
+        city=body.city,
+        contact=body.contact,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Proveedor no encontrado.")
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="provider.update",
+        resource_type="provider",
+        resource_id=provider_id,
+        details={"name": updated["name"], "rif": updated["rif"]},
+    )
+    return updated
+
+
+# --- Reportes y Exportación ---
 @api_router.get("/reports/{evaluation_id}")
 async def get_report(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=False)
     mgr = _manager(request)
     job = mgr.jobs.get(evaluation_id)
     if job is None:
@@ -261,7 +535,7 @@ async def download_report_markdown(request: Request, evaluation_id: str) -> Resp
     report = mgr.get_report(evaluation_id)
     if report is None:
         raise HTTPException(status_code=409, detail="El informe aún no está listo.")
-    md = report.get("markdown_report") or render_markdown_report(report)
+    md = report.get("markdown_report") or export_report_markdown(report)
     return Response(
         content=md.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
@@ -279,7 +553,7 @@ async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
     report = mgr.get_report(evaluation_id)
     if report is None:
         raise HTTPException(status_code=409, detail="El informe aún no está listo.")
-    pdf_bytes = render_pdf_report(report)
+    pdf_bytes = export_report_pdf(report)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -287,3 +561,56 @@ async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
             "Content-Disposition": f'attachment; filename="informe_{evaluation_id}.pdf"'
         },
     )
+
+
+@api_router.get("/reports/{evaluation_id}/xlsx")
+async def download_report_xlsx(request: Request, evaluation_id: str) -> Response:
+    mgr = _manager(request)
+    if evaluation_id not in mgr.jobs:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+    xlsx_bytes = export_report_xlsx(report)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="comparativa_{evaluation_id}.xlsx"'
+        },
+    )
+
+
+@api_router.get("/reports/{evaluation_id}/csv")
+async def download_report_csv(request: Request, evaluation_id: str) -> Response:
+    mgr = _manager(request)
+    if evaluation_id not in mgr.jobs:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+    csv_bytes = export_report_csv(report)
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="comparativa_{evaluation_id}.csv"'
+        },
+    )
+
+
+# --- Bitácora Inmutable de Auditoría ---
+@api_router.get("/audit-logs")
+async def get_audit_logs(request: Request) -> dict[str, Any]:
+    resolve_request_user(
+        request,
+        required_roles=("auditor", "aprobador", "evaluador"),
+        require_auth=True,
+    )
+    mgr = _manager(request)
+    chain_valid, entries = mgr.db.verify_audit_chain()
+    return {
+        "chain_valid": chain_valid,
+        "total": len(entries),
+        "entries": entries,
+    }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from app.config import Settings, get_settings
@@ -33,22 +34,35 @@ def _build_default_vault(settings: Settings):
         )
 
 
+def _resolve_db_path(settings: Settings, db_path: Path | str | None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+    raw_url = settings.database_url
+    if ":///" in raw_url:
+        return Path(raw_url.split(":///", 1)[1])
+    return Path("./data/app.db")
+
+
 def create_app(
     vault: Any = None,
     openrouter_client: Any = None,
+    db_path: Path | str | None = None,
 ) -> Any:
-    """Crea y configura la instancia de FastAPI con cabeceras de seguridad y rutas v1."""
+    """Crea y configura la instancia de FastAPI con persistencia cifrada, RBAC y rutas v1."""
     from fastapi import FastAPI, Request
     from fastapi.middleware.cors import CORSMiddleware
 
     from app.api.routes import api_router
+    from app.db.database import PlatformDatabase
+    from app.security.auth_rbac import resolve_jwt_secret, seed_default_users
     from app.services.evaluation_store import EvaluationManager
     from app.services.openrouter_client import OpenRouterClient
+    from app.services.rag_chat import DocumentRagChat
 
     settings = get_settings()
     application = FastAPI(
         title="Agente Evaluador de Propuestas de Servicios",
-        version="0.2.0",
+        version="0.3.0",
         description="Plataforma agéntica de auditoría técnica, financiera y de seguridad.",
     )
     application.add_middleware(
@@ -78,10 +92,25 @@ def create_app(
         candidate = OpenRouterClient.from_settings(settings)
         effective_client = candidate if candidate.is_configured() else None
 
+    resolved_db = (
+        Path(db_path)
+        if db_path is not None
+        else (
+            Path(effective_vault.storage_dir).parent / "app.db"
+            if vault is not None
+            else _resolve_db_path(settings, None)
+        )
+    )
+    db = PlatformDatabase(db_path=resolved_db, vault=effective_vault)
+    seed_default_users(db)
+
+    application.state.jwt_secret = resolve_jwt_secret(settings)
     application.state.evaluation_manager = EvaluationManager(
         vault=effective_vault,
         openrouter_client=effective_client,
+        db=db,
     )
+    application.state.rag_chat = DocumentRagChat(openrouter_client=effective_client)
 
     @application.get("/api/v1/health")
     async def health() -> dict[str, Any]:
