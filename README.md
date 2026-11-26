@@ -8,46 +8,84 @@
 
 ## Descripción del proyecto
 
-Plataforma agéntica de auditoría técnica, financiera y de seguridad para la evaluación autónoma de propuestas de servicios y presupuestos en múltiples formatos (`PDF`, `JPG`, `PNG`, `XLSX`). El sistema contrasta los requerimientos de un documento base del proyecto frente a las ofertas recibidas, detecta costos ocultos ("letra pequeña"), verifica exactitud aritmética, compatibilidad técnica y obsolescencia de componentes, investiga precios referenciales de mercado en internet, protege el flujo contra ataques de *Prompt Injection* y cifra documentos y registros en reposo (`AES-256-GCM`) y en tránsito (`TLS 1.3`).
+**Agente Evaluador de Propuestas de Servicios** es una plataforma agéntica de auditoría técnica, financiera y de ciberseguridad diseñada para evaluar de forma autónoma y trazable presupuestos y ofertas de proveedores en múltiples formatos (`PDF`, `JPG`, `PNG`, `XLSX`).
+
+El sistema combina **análisis determinista en Python (`Decimal`)** con **modelos multimodales y de razonamiento vía OpenRouter (`https://openrouter.ai/api/v1`)** para detectar inconsistencias aritméticas, incompatibilidades de hardware, capacidades eléctricas insuficientes, equipos obsoletos o reacondicionados, costos ocultos en letra pequeña (fletes, recargos, impuestos, software *trial*), sobreprecios respecto al mercado y ataques de *Prompt Injection* ocultos en documentos o imágenes. Toda la información sensible se protege en reposo con **AES-256-GCM**, en tránsito con **TLS 1.3** (Caddy) y con bitácora encadenada **SHA-256**.
 
 ## Alcance
 
-- **Ingesta documental multimodal:** Procesamiento de `PDF` nativos/escaneados, fotografías `JPG`, capturas de chat `PNG` y hojas de cálculo `XLSX` (valores y fórmulas).
-- **Seguridad y resiliencia:** Bóveda `AES-256-GCM` en reposo, escudo anti-*Prompt-Injection* y proxy inverso con `TLS 1.3`.
-- **Motor híbrido de auditoría y modo lote:** Reglas deterministas de verificación aritmética, alcance, compatibilidad y capacidad eléctrica, contraste de mercado web, normalización USD/Bs. (tasa BCV) con Costo Total Real (TCO), generación de `salida.json` y ranking de propuestas.
-- **Plataforma colaborativa (en construcción por fases):** Gestión multi-proyecto, control de acceso por roles (RBAC) con revisión humana auditada, directorio de proveedores, exportación a PDF/XLSX/CSV y consulta RAG documental.
+- **Ingesta Documental Multimodal:** Procesamiento concurrente de `PDF` nativos y escaneados (`200 DPI` + Visión OpenRouter), fotografías `JPG/JPEG` de presupuestos manuscritos, capturas `PNG` de chats empresariales y hojas de cálculo `XLSX` (con evaluador determinista de fórmulas sin caché).
+- **Escudo Anti-Prompt-Injection:** Inspección dual de spans PDF (texto blanco sobre fondo claro, fuente diminuta, opacidad cero, fuera de márgenes, metadatos y anotaciones), hojas/filas/columnas/comentarios ocultos en `XLSX`, metadatos de imágenes y sanitización heurística antes de invocar al LLM.
+- **Motor Híbrido de Auditoría (7 Causas de Descarte):** Verificación aritmética exacta (`Decimal`), cumplimiento de alcance, compatibilidad CPU/Placa/RAM/DIMM/Gabinete, capacidad PSU/UPS/AVR, detección de obsolescencia/reacondicionados, cláusulas abusivas y contraste web de precios de mercado con caché cifrada.
+- **Normalización USD / Bolívares (BCV) y Ranking TCO:** Cálculo paso a paso del Costo Total Real (TCO) y ordenamiento estricto (propuestas válidas primero de mejor a peor, descartadas al final).
+- **Modo Lote Oficial (`salida.json`):** CLI ultrarrápido y concurrente (`python -m app.cli.run_batch`) con validador de esquema integrado.
+- **Plataforma Web Colaborativa y Ciberseguridad:**
+  - Consola React + Vite + TailwindCSS con trazabilidad en vivo vía **SSE**.
+  - Gestión multi-proyecto con estados (`En recepción → En evaluación → En revisión del comité → Adjudicado → Cerrado`).
+  - Autenticación JWT y RBAC de 4 roles (`cargador`, `evaluador`, `aprobador`, `auditor`), revisión humana y bitácora inmutable SHA-256 cifrada.
+  - Directorio e historial de proveedores con alertas automáticas de reincidencia.
+  - Exportación para comité en **PDF (con bloque de firmas)**, **Excel (`.xlsx` multi-hoja)**, **CSV** y **Markdown**.
+  - Chat **RAG documental estricto** anclado a los documentos cargados vía OpenRouter.
 
 ## Requerimientos del sistema
 
-- **Backend:** Python `>= 3.11`, FastAPI, Uvicorn, Pydantic, HTTPX / OpenAI SDK (conectado a OpenRouter), PyMuPDF, OpenPyXL, Pillow, Cryptography, SQLAlchemy + aiosqlite, ReportLab.
-- **Frontend:** Node.js `>= 20`, npm, React + Vite + TailwindCSS.
-- **Proxy / Contenedores:** Caddy (`TLS 1.3`), Docker y Docker Compose (opcional para despliegue contenerizado).
-- **Variables de entorno:** Configuradas a partir de `.env.example` (`OPENROUTER_API_KEY`, `VAULT_MASTER_KEY`, `JWT_SECRET_KEY`, entre otras).
+- **Python:** `>= 3.11` (probado con `3.12` / `3.14`), `uv` o `pip`.
+- **Node.js:** `>= 20` y `npm >= 9` (para el frontend React + Vite + TailwindCSS).
+- **Dependencias Backend:** FastAPI, Uvicorn, Pydantic, HTTPX, PyMuPDF (`pymupdf`), OpenPyXL, Pillow, Cryptography (`AES-256-GCM`), SQLAlchemy, python-jose, bcrypt, ReportLab, python-dotenv.
+- **Infraestructura Opcional:** Docker y Docker Compose con **Caddy 2 (`TLS 1.3`)**.
+- **Variables de entorno (`.env` basado en `.env.example`):**
+  - `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`, `OPENROUTER_VISION_MODEL`, `OPENROUTER_REASONING_MODEL`
+  - `VAULT_MASTER_KEY` (clave hex de 64 caracteres / 256 bits)
+  - `JWT_SECRET_KEY`, `DATABASE_URL`, `VAULT_STORAGE_DIR`, `BCV_RATE_USD_VES`, `APP_TIMEZONE=America/Caracas`
 
 ## Paso a paso de instalación / despliegue
 
-1. **Clonar el repositorio:**
+1. **Clonar el repositorio y ubicarse en la rama de trabajo:**
    ```bash
    git clone https://gitlab.nube.gob.ve/grupo/usb/usb_grupo5/propuesta_servicios.git
    cd propuesta_servicios
    git checkout desarrollo
    ```
+
 2. **Configurar variables de entorno:**
    ```bash
    cp .env.example .env
-   # Editar .env con OPENROUTER_API_KEY, VAULT_MASTER_KEY y JWT_SECRET_KEY
+   # Configurar OPENROUTER_API_KEY, VAULT_MASTER_KEY (64 hex) y JWT_SECRET_KEY
    ```
-3. **Instalar dependencias del backend:**
+
+3. **Instalar dependencias (Backend y Frontend):**
    ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r backend/requirements.txt
+   uv venv .venv
+   uv pip install --python .venv/bin/python -r backend/requirements.txt
+   cd frontend && npm install && cd ..
    ```
-4. **Ejecutar pruebas de verificación iniciales:**
+
+4. **Ejecutar la plataforma en modo desarrollo local:**
    ```bash
-   PYTHONPATH=backend python3 -m unittest discover -s tests
+   chmod +x scripts/start_local.sh scripts/run_batch.sh
+   ./scripts/start_local.sh
    ```
-5. **Ejecutar la aplicación (en desarrollo):**
+   - Backend API: `http://127.0.0.1:8000`
+   - Frontend UI: `http://127.0.0.1:5173`
+
+5. **Despliegue seguro con HTTPS / TLS 1.3 (Docker + Caddy):**
    ```bash
-   PYTHONPATH=backend uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+   docker compose up --build -d
    ```
+   - Plataforma disponible en `https://localhost:8443` bajo **TLS 1.3** y cabeceras `HSTS`, `CSP`, `X-Frame-Options: DENY` y `X-Content-Type-Options: nosniff`.
+
+6. **Ejecutar el Modo Lote oficial y generar/validar `salida.json`:**
+   ```bash
+   ./scripts/run_batch.sh . salida.json
+   ```
+
+7. **Ejecutar la suite completa de pruebas automatizadas:**
+   ```bash
+   PYTHONPATH=backend .venv/bin/pytest -v
+   ```
+
+8. **Usuarios de demostración RBAC (sembrados automáticamente):**
+   - `cargador` / `Cargador2026!` (Carga de proyectos y documentos)
+   - `evaluador` / `Evaluador2026!` (Ejecución de auditoría y revisión técnica)
+   - `aprobador` / `Aprobador2026!` (Adjudicación y cierre en comité)
+   - `auditor` / `Auditor2026!` (Solo lectura y verificación de bitácora SHA-256)

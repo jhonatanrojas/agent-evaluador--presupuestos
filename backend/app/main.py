@@ -84,6 +84,14 @@ def create_app(
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
         )
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+        )
+        if request.url.path.startswith("/api/v1/reports") or request.url.path.startswith(
+            "/api/v1/audit-logs"
+        ):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     effective_vault = vault or _build_default_vault(settings)

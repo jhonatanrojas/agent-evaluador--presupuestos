@@ -1,0 +1,58 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: propuesta_servicios_backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_PORT: 8000
+      DATABASE_URL: sqlite+aiosqlite:///./data/app.db
+      VAULT_STORAGE_DIR: ./storage/vault
+      FRONTEND_ORIGIN: https://localhost:8443
+    volumes:
+      - ./data:/app/data
+      - ./storage:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - propuesta_net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: propuesta_servicios_frontend
+    depends_on:
+      - backend
+    networks:
+      - propuesta_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: propuesta_servicios_caddy
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - propuesta_net
+
+networks:
+  propuesta_net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
