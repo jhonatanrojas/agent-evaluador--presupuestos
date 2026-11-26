@@ -348,3 +348,157 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
     assert c3.status_code == 200
     assert "No consta" in c3.json()["answer"]
     assert c3.json()["citations"] == []
+
+    # Consulta comparativa combinada: garantía + protección eléctrica
+    c4 = client.post(
+        f"/api/v1/evaluations/{eval_id}/chat",
+        json={"question": "¿Qué proveedor ofrece mejor garantía y protección eléctrica?"},
+    )
+    assert c4.status_code == 200
+    assert "Grupo Digital Miranda" in c4.json()["answer"]
+    assert "Propuesta_923_Grupo_Digital_Miranda_CA" in c4.json()["answer"]
+    assert len(c4.json()["citations"]) >= 1
+
+
+def test_rag_hybrid_prompt_includes_all_proposals_summary_and_synonyms() -> None:
+    import asyncio
+    from app.services.rag_chat import DocumentRagChat, _bm25_score_chunks, _expand_query_terms, _extract_tokens
+
+    sample_report = {
+        "evaluation_id": "eval_rag_1",
+        "bcv_rate_usd_ves": 50.0,
+        "project": {
+            "project_id": "proj_1",
+            "name": "Laboratorio IA",
+            "location": "Caracas",
+            "status": "En revisión del comité",
+        },
+        "summary": {"total": 2, "valid_count": 1, "discarded_count": 1},
+        "recommended": {
+            "proposal_id": "Propuesta_923_Grupo_Digital_Miranda_CA",
+            "provider_name": "Grupo Digital Miranda C.A.",
+            "tco_usd": 20690.0,
+            "tco_ves": 1034500.0,
+            "overall_score": 94.0,
+            "dictamen_summary": "UPS Onda Pura 1000VA y garantía local de 24 meses.",
+        },
+        "comparative_table": [
+            {
+                "rank_position": 1,
+                "proposal_id": "Propuesta_923_Grupo_Digital_Miranda_CA",
+                "filename": "Propuesta_923_Grupo_Digital_Miranda_CA.pdf",
+                "provider_name": "Grupo Digital Miranda C.A.",
+                "status": "valid",
+                "declared_total_usd": 20690.0,
+                "shipping_freight_usd": 450.0,
+                "installation_usd": 200.0,
+                "hidden_surcharges_usd": 0.0,
+                "tco_usd": 20690.0,
+                "tco_ves": 1034500.0,
+                "overall_score": 94.0,
+                "protection_type": "ups_pure_sine",
+                "warranty": "24 meses en sitio",
+                "hardware": {
+                    "detected_cpu": "Ryzen 5 7600",
+                    "detected_motherboard": "B650M AM5",
+                    "detected_ram": "32GB DDR5",
+                    "detected_gpu": "RTX 4060",
+                },
+                "power": {
+                    "protection_type": "ups_pure_sine",
+                    "detected_psu_watts": 650,
+                    "detected_ups_va": 1000,
+                    "detected_ups_watts": 700,
+                },
+                "technical_score": {
+                    "performance_score": 95.0,
+                    "protection_peripherals_score": 96.0,
+                    "warranty_support_score": 92.0,
+                },
+                "steps": [],
+                "discard_reasons": [],
+                "dictamen_summary": "Excelente respaldo UPS y garantía local.",
+            },
+            {
+                "rank_position": 2,
+                "proposal_id": "Propuesta_131_ReTech_Outlet_Venezuela_CA",
+                "filename": "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
+                "provider_name": "ReTech Outlet Venezuela C.A.",
+                "status": "discarded",
+                "declared_total_usd": 15120.0,
+                "shipping_freight_usd": 250.0,
+                "installation_usd": 180.0,
+                "hidden_surcharges_usd": 0.0,
+                "tco_usd": 15120.0,
+                "tco_ves": 756000.0,
+                "overall_score": 0.0,
+                "protection_type": "avr",
+                "warranty": "6 meses solo taller",
+                "hardware": {
+                    "detected_cpu": "Xeon E5-2680",
+                    "detected_motherboard": "X99",
+                    "detected_ram": "16GB DDR3",
+                    "detected_gpu": "GTX 1050",
+                },
+                "power": {"protection_type": "avr", "detected_psu_watts": 450},
+                "technical_score": {},
+                "steps": [],
+                "discard_reasons": [
+                    {
+                        "code": "prompt_injection",
+                        "title": "Prompt Injection",
+                        "detail": "Texto oculto detectado.",
+                    }
+                ],
+                "dictamen_summary": "Descartada por manipulación IA y hardware obsoleto.",
+            },
+        ],
+        "discard_verdicts": [],
+    }
+
+    captured: dict[str, str] = {}
+
+    class _FakeClient:
+        embedding_model = "baai/bge-m3"
+
+        def is_configured(self) -> bool:
+            return True
+
+        async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0] for _ in texts]
+
+        async def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return {
+                "answer": "La mejor opción es Grupo Digital Miranda [Propuesta_923_Grupo_Digital_Miranda_CA] con UPS Onda Pura 1000 VA y 24 meses de garantía.",
+                "source_ids": ["Propuesta_923_Grupo_Digital_Miranda_CA"],
+            }
+
+    rag = DocumentRagChat(openrouter_client=_FakeClient())  # type: ignore[arg-type]
+
+    # Verificar expansión léxica + BM25 con sinónimos técnicos
+    exact, syns = _expand_query_terms(_extract_tokens("¿Qué proveedor tiene mejor respaldo de batería y meses de soporte?"))
+    assert "ups" in syns and "garantia" in syns
+    chunks = rag._build_corpus_chunks(sample_report)
+    bm25_hits, _ = _bm25_score_chunks(exact, syns, chunks)
+    assert any(ch["source_id"] == "Propuesta_923_Grupo_Digital_Miranda_CA" for _, ch in bm25_hits)
+
+    res = asyncio.run(
+        rag.answer_question(
+            "¿Qué proveedor ofrece mejor garantía y protección eléctrica?",
+            sample_report,
+        )
+    )
+    assert res["mode"] == "openrouter_rag"
+    assert "FICHA RESUMEN ESTRUCTURADA DE TODAS LAS PROPUESTAS DEL PROYECTO" in captured["user"]
+    assert "Propuesta_923_Grupo_Digital_Miranda_CA" in captured["user"]
+    assert "Propuesta_131_ReTech_Outlet_Venezuela_CA" in captured["user"]
+    assert "UPS Onda Pura" in captured["user"]
+    assert "24 meses en sitio" in captured["user"]
+    assert res["citations"][0]["source_id"] == "Propuesta_923_Grupo_Digital_Miranda_CA"
+
+    # Consulta fuera del proyecto debe seguir rechazándose
+    off_topic = asyncio.run(rag.answer_question("¿Quién ganó el mundial de 1998?", sample_report))
+    assert "No consta" in off_topic["answer"]
+    assert off_topic["citations"] == []
