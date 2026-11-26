@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 from zoneinfo import ZoneInfo
 
-from app.db.database import PlatformDatabase
+from app.db.database import PlatformDatabase, _clean_field
 from app.models.audit import ProposalEvaluation
 from app.models.proposal import IngestedProposal, ProjectRequirement
 from app.security.vault import VaultService, sanitize_filename
@@ -501,14 +502,17 @@ class EvaluationManager:
 
     async def _run_job(self, job: EvaluationJob) -> None:
         project = self.projects[job.project_id]
+        t_start = time.perf_counter()
         try:
             job.status = "running"
+            total = len(project.uploaded_proposals)
             self._emit_event(
                 job,
                 event_type="trace",
                 stage="init",
-                message=f"Iniciando auditoría segura (AES-256-GCM) de {len(project.uploaded_proposals)} propuestas.",
+                message=f"Iniciando auditoría segura (AES-256-GCM) de {total} propuestas.",
                 progress_pct=5,
+                details={"completed": 0, "total": total},
             )
 
             auditor = DeterministicAuditor(openrouter_client=self.openrouter_client)
@@ -523,7 +527,6 @@ class EvaluationManager:
                 financial_normalizer=self.financial_normalizer,
             )
 
-            total = len(project.uploaded_proposals)
             bcv_rate = self.financial_normalizer.resolve_bcv_rate(
                 project.bcv_rate_usd_ves
             )
@@ -533,11 +536,13 @@ class EvaluationManager:
                 stage="project",
                 message=f"Proyecto '{project.name}' ({project.location}) — Tasa BCV aplicada: Bs. {bcv_rate:.2f}/USD.",
                 progress_pct=12,
+                details={"completed": 0, "total": total},
             )
 
             sem = asyncio.Semaphore(4)
             completed_count = 0
             ingested_by_id: dict[str, IngestedProposal] = {}
+            processed_timestamps: list[dict[str, str]] = []
 
             async def _process_ref(ref: UploadedProposalRef) -> ProposalEvaluation:
                 nonlocal completed_count
@@ -547,6 +552,19 @@ class EvaluationManager:
                         raw_bytes, filename=ref.filename
                     )
                     ingested_by_id[prop.proposal_id] = prop
+
+                    self._emit_event(
+                        job,
+                        event_type="trace",
+                        stage="ingest",
+                        proposal_id=prop.proposal_id,
+                        message=(
+                            f"Extracción multimodal ({prop.source_format.upper()}) de '{prop.filename}': "
+                            f"{len(prop.line_items)} ítem(s) extraídos."
+                        ),
+                        progress_pct=min(70, 18 + int((completed_count / max(1, total)) * 45)),
+                        details={"completed": completed_count, "total": total},
+                    )
 
                     if prop.injection_report.auto_discard:
                         self._emit_event(
@@ -559,19 +577,17 @@ class EvaluationManager:
                                 f"ALERTA Prompt Injection neutralizada en '{prop.filename}': "
                                 "propuesta marcada para descarte automático."
                             ),
-                            progress_pct=min(75, 18 + int((completed_count / total) * 55)),
+                            progress_pct=min(72, 20 + int((completed_count / max(1, total)) * 48)),
                         )
                     else:
                         self._emit_event(
                             job,
                             event_type="trace",
-                            stage="ingest",
+                            stage="shield",
+                            level="success",
                             proposal_id=prop.proposal_id,
-                            message=(
-                                f"Ingesta multimodal completada para '{prop.filename}' "
-                                f"({len(prop.line_items)} ítems extraídos)."
-                            ),
-                            progress_pct=min(75, 18 + int((completed_count / total) * 55)),
+                            message=f"Escudo Anti-Injection verificado sin anomalías en '{prop.filename}'.",
+                            progress_pct=min(72, 20 + int((completed_count / max(1, total)) * 48)),
                         )
 
                     financial = self.financial_normalizer.normalize_proposal(
@@ -591,8 +607,90 @@ class EvaluationManager:
                         financial=financial,
                         extra_issues=extra,
                     )
+
+                    if ev.arithmetic.passed:
+                        self._emit_event(
+                            job,
+                            event_type="trace",
+                            stage="arithmetic",
+                            level="success",
+                            proposal_id=prop.proposal_id,
+                            message=(
+                                f"Aritmética Python (Decimal) exacta para {ev.provider_name}: "
+                                f"${ev.arithmetic.sum_of_subtotals:,.2f}."
+                            ),
+                            progress_pct=min(76, 22 + int((completed_count / max(1, total)) * 50)),
+                        )
+                    else:
+                        self._emit_event(
+                            job,
+                            event_type="trace",
+                            stage="arithmetic",
+                            level="alert",
+                            proposal_id=prop.proposal_id,
+                            message=(
+                                f"Descuadre aritmético detectado en {ev.provider_name}: "
+                                f"diferencia de ${ev.arithmetic.difference:,.2f}."
+                            ),
+                            progress_pct=min(76, 22 + int((completed_count / max(1, total)) * 50)),
+                        )
+
+                    hw_ok = ev.hardware.passed and ev.power.passed
+                    self._emit_event(
+                        job,
+                        event_type="trace",
+                        stage="hardware",
+                        level="success" if hw_ok else "alert",
+                        proposal_id=prop.proposal_id,
+                        message=(
+                            f"Compatibilidad HW y capacidad eléctrica OK para {ev.provider_name}."
+                            if hw_ok
+                            else f"Falla HW/Eléctrica en {ev.provider_name}: "
+                            + (ev.hardware.issues[0] if ev.hardware.issues else (ev.power.issues[0] if ev.power.issues else "incompatibilidad"))
+                        ),
+                        progress_pct=min(80, 24 + int((completed_count / max(1, total)) * 52)),
+                    )
+
+                    flagged_over = any(m.flagged_overprice for m in ev.market_references)
+                    self._emit_event(
+                        job,
+                        event_type="trace",
+                        stage="market",
+                        level="warning" if flagged_over else "info",
+                        proposal_id=prop.proposal_id,
+                        message=(
+                            f"Contraste de mercado para {ev.provider_name}: "
+                            + (
+                                "alerta de sobreprecio respecto a referencias."
+                                if flagged_over
+                                else f"{len(ev.market_references)} componente(s) contrastados dentro de rango."
+                            )
+                        ),
+                        progress_pct=min(83, 26 + int((completed_count / max(1, total)) * 54)),
+                    )
+
+                    has_extras = (
+                        ev.financial.shipping_freight_usd
+                        + ev.financial.installation_usd
+                        + ev.financial.hidden_surcharges_usd
+                    ) > Decimal("0.00")
+                    self._emit_event(
+                        job,
+                        event_type="trace",
+                        stage="financial",
+                        level="warning" if ev.financial.hidden_surcharges_usd > Decimal("0.00") else "info",
+                        proposal_id=prop.proposal_id,
+                        message=(
+                            f"TCO BCV de {ev.provider_name}: ${ev.financial.tco_usd:,.2f} USD "
+                            f"(Bs. {ev.financial.tco_ves:,.2f})"
+                            + (" — incluye ajustes/fletes." if has_extras else ".")
+                        ),
+                        progress_pct=min(85, 28 + int((completed_count / max(1, total)) * 55)),
+                    )
+
                     completed_count += 1
-                    pct = min(85, 20 + int((completed_count / total) * 65))
+                    processed_timestamps.append({"archivo": ref.filename, "hora": _now_iso()})
+                    pct = min(88, 30 + int((completed_count / max(1, total)) * 58))
                     self._emit_event(
                         job,
                         event_type="trace",
@@ -608,6 +706,7 @@ class EvaluationManager:
                             )
                         ),
                         progress_pct=pct,
+                        details={"completed": completed_count, "total": total},
                     )
                     return ev
 
@@ -622,7 +721,8 @@ class EvaluationManager:
                 stage="ranking",
                 level="success",
                 message="Ranking técnico-financiero completado (válidas ordenadas, descartadas al final).",
-                progress_pct=92,
+                progress_pct=94,
+                details={"completed": total, "total": total},
             )
 
             # Registrar proveedores y generar alertas de antecedentes
@@ -650,8 +750,18 @@ class EvaluationManager:
                 status="En revisión del comité",
             )
 
+            duration_seconds = time.perf_counter() - t_start
+            job.finished_at = _now_iso()
+
             report = self._build_report_payload(
-                project, job, ranked, bcv_rate, provider_records
+                project,
+                job,
+                ranked,
+                bcv_rate,
+                provider_records,
+                ingested_by_id=ingested_by_id,
+                duration_seconds=duration_seconds,
+                processed_timestamps=processed_timestamps,
             )
             report["markdown_report"] = export_report_markdown(report)
 
@@ -663,7 +773,6 @@ class EvaluationManager:
             job.report_vault_path = blob.relative_path
             job._report_cache = report
             job.status = "completed"
-            job.finished_at = _now_iso()
 
             rec_id = report["recommended"]["proposal_id"] if report.get("recommended") else None
             self.db.finish_evaluation(
@@ -687,6 +796,7 @@ class EvaluationManager:
                     "valid_count": report["summary"]["valid_count"],
                     "discarded_count": report["summary"]["discarded_count"],
                     "recommended": rec_id,
+                    "duration_seconds": round(duration_seconds, 2),
                 },
             )
 
@@ -701,11 +811,14 @@ class EvaluationManager:
                 event_type="complete",
                 stage="complete",
                 level="success",
-                message=f"Evaluación finalizada. {top_msg}",
+                message=f"Evaluación finalizada en {duration_seconds:.1f}s. {top_msg}",
                 progress_pct=100,
                 details={
                     "evaluation_id": job.evaluation_id,
                     "report_url": f"/api/v1/reports/{job.evaluation_id}",
+                    "duration_seconds": round(duration_seconds, 2),
+                    "completed": total,
+                    "total": total,
                 },
             )
         except Exception as exc:
@@ -742,20 +855,33 @@ class EvaluationManager:
         ranked: list[ProposalEvaluation],
         bcv_rate: Decimal,
         provider_records: dict[str, dict[str, Any]] | None = None,
+        ingested_by_id: dict[str, IngestedProposal] | None = None,
+        duration_seconds: float | None = None,
+        processed_timestamps: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         valid_evals = [e for e in ranked if e.status == "valid"]
         discarded_evals = [e for e in ranked if e.status == "discarded"]
         prov_map = provider_records or {}
+        ing_map = ingested_by_id or {}
 
         recommended = None
         if valid_evals:
             top = valid_evals[0]
+            top_prop = ing_map.get(top.proposal_id)
+            top_fmt = (
+                top_prop.source_format
+                if top_prop
+                else Path(top.filename).suffix.lstrip(".").lower()
+            )
             recommended = {
                 "proposal_id": top.proposal_id,
                 "filename": top.filename,
-                "provider_name": top.provider_name,
-                "provider_rif": top.provider_rif,
-                "provider_city": top.provider_city,
+                "source_format": top_fmt,
+                "provider_name": _clean_field(top.provider_name) or top.proposal_id,
+                "provider_rif": _clean_field(top.provider_rif),
+                "provider_city": _clean_field(top.provider_city),
+                "warranty": _clean_field(top_prop.warranty) if top_prop else "",
+                "protection_type": top.power.protection_type,
                 "tco_usd": float(top.financial.tco_usd),
                 "tco_ves": float(top.financial.tco_ves),
                 "declared_total_usd": float(top.financial.declared_total_usd),
@@ -771,14 +897,64 @@ class EvaluationManager:
             tco = float(ev.financial.tco_usd)
             delta = round(tco - declared, 2)
             prov_info = prov_map.get(ev.proposal_id, {})
+            prop = ing_map.get(ev.proposal_id)
+            src_fmt = (
+                prop.source_format
+                if prop
+                else Path(ev.filename).suffix.lstrip(".").lower()
+            )
+            serialized_items: list[dict[str, Any]] = []
+            if prop:
+                for it in prop.line_items:
+                    comp_sub = (
+                        it.computed_subtotal
+                        if it.computed_subtotal is not None
+                        else (it.quantity * it.unit_price)
+                    )
+                    arith_ok = True
+                    if it.declared_subtotal is not None:
+                        arith_ok = abs(comp_sub - it.declared_subtotal) <= Decimal("0.02")
+                    serialized_items.append(
+                        {
+                            "item_name": it.item_name,
+                            "specification": it.specification,
+                            "quantity": float(it.quantity),
+                            "unit_price": float(it.unit_price),
+                            "declared_subtotal": (
+                                float(it.declared_subtotal)
+                                if it.declared_subtotal is not None
+                                else None
+                            ),
+                            "computed_subtotal": float(comp_sub),
+                            "currency": it.currency,
+                            "arithmetic_ok": arith_ok,
+                        }
+                    )
+
+            inj_payload = None
+            if prop:
+                inj_payload = {
+                    "detected": prop.injection_report.detected,
+                    "auto_discard": prop.injection_report.auto_discard,
+                    "severity": prop.injection_report.severity,
+                    "findings": [
+                        f.model_dump(mode="json")
+                        for f in prop.injection_report.findings
+                    ],
+                    "hidden_text_segments": list(
+                        prop.injection_report.hidden_text_segments
+                    ),
+                }
+
             comparative_table.append(
                 {
                     "rank_position": ev.rank_position,
                     "proposal_id": ev.proposal_id,
                     "filename": ev.filename,
-                    "provider_name": ev.provider_name,
-                    "provider_rif": ev.provider_rif,
-                    "provider_city": ev.provider_city,
+                    "source_format": src_fmt,
+                    "provider_name": _clean_field(ev.provider_name) or ev.proposal_id,
+                    "provider_rif": _clean_field(ev.provider_rif),
+                    "provider_city": _clean_field(ev.provider_city),
                     "provider_id": prov_info.get("provider_id"),
                     "provider_alerts": prov_info.get("alerts", []),
                     "status": ev.status,
@@ -796,6 +972,16 @@ class EvaluationManager:
                     "overall_score": ev.technical_score.overall_score,
                     "technical_score": ev.technical_score.model_dump(),
                     "protection_type": ev.power.protection_type,
+                    "warranty": _clean_field(prop.warranty) if prop else "",
+                    "payment_terms": _clean_field(prop.payment_terms) if prop else "",
+                    "notes": _clean_field(prop.notes) if prop else "",
+                    "line_items": serialized_items,
+                    "arithmetic": ev.arithmetic.model_dump(mode="json"),
+                    "hardware": ev.hardware.model_dump(mode="json"),
+                    "power": ev.power.model_dump(mode="json"),
+                    "scope": ev.scope.model_dump(mode="json"),
+                    "warnings": [w.model_dump(mode="json") for w in ev.warnings],
+                    "injection_report": inj_payload,
                     "steps": ev.financial.steps,
                     "market_references": [m.model_dump(mode="json") for m in ev.market_references],
                     "discard_reasons": [r.model_dump(mode="json") for r in ev.discard_reasons],
@@ -808,7 +994,7 @@ class EvaluationManager:
                 "rank_position": ev.rank_position,
                 "proposal_id": ev.proposal_id,
                 "filename": ev.filename,
-                "provider_name": ev.provider_name,
+                "provider_name": _clean_field(ev.provider_name) or ev.proposal_id,
                 "reasons": [r.model_dump(mode="json") for r in ev.discard_reasons],
                 "dictamen_summary": ev.dictamen_summary,
             }
@@ -818,6 +1004,12 @@ class EvaluationManager:
         return {
             "evaluation_id": job.evaluation_id,
             "generated_at": _now_iso(),
+            "started_at": job.created_at,
+            "finished_at": job.finished_at or _now_iso(),
+            "duration_seconds": (
+                round(duration_seconds, 2) if duration_seconds is not None else None
+            ),
+            "processed_timestamps": processed_timestamps or [],
             "bcv_rate_usd_ves": float(bcv_rate),
             "project": {
                 "project_id": project.project_id,

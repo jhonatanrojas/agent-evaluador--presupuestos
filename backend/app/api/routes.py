@@ -52,6 +52,14 @@ class HumanReviewRequest(StrictModel):
     notes: str = ""
 
 
+class ProviderCreateRequest(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str
+    rif: str = ""
+    city: str = ""
+    contact: str = ""
+
+
 class ProviderUpdateRequest(StrictModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str | None = None
@@ -191,20 +199,40 @@ async def create_project(
 async def list_projects(request: Request) -> dict[str, Any]:
     resolve_request_user(request, require_auth=False)
     mgr = _manager(request)
-    items = [
-        {
-            "project_id": p.project_id,
-            "name": p.name,
-            "location": p.location,
-            "status": p.status,
-            "adjudicated_proposal_id": p.adjudicated_proposal_id,
-            "created_by": p.created_by,
-            "created_at": p.created_at,
-            "proposals_count": len(p.uploaded_proposals),
-            "evaluation_ids": p.evaluation_ids,
-        }
-        for p in reversed(list(mgr.projects.values()))
-    ]
+    items = []
+    for p in reversed(list(mgr.projects.values())):
+        latest_eval_id = p.evaluation_ids[-1] if p.evaluation_ids else None
+        latest_report = mgr.get_report(latest_eval_id) if latest_eval_id else None
+        rec = latest_report.get("recommended") if latest_report else None
+        summary = latest_report.get("summary", {}) if latest_report else {}
+        items.append(
+            {
+                "project_id": p.project_id,
+                "name": p.name,
+                "location": p.location,
+                "status": p.status,
+                "adjudicated_proposal_id": p.adjudicated_proposal_id,
+                "created_by": p.created_by,
+                "created_at": p.created_at,
+                "proposals_count": len(p.uploaded_proposals),
+                "evaluation_ids": p.evaluation_ids,
+                "latest_evaluation_id": latest_eval_id,
+                "valid_count": summary.get("valid_count"),
+                "discarded_count": summary.get("discarded_count"),
+                "recommended_provider": rec.get("provider_name") if rec else None,
+                "recommended_tco_usd": rec.get("tco_usd") if rec else None,
+                "recommended_tco_ves": rec.get("tco_ves") if rec else None,
+                "bcv_rate_usd_ves": (
+                    latest_report.get("bcv_rate_usd_ves")
+                    if latest_report
+                    else (
+                        float(p.bcv_rate_usd_ves)
+                        if p.bcv_rate_usd_ves is not None
+                        else None
+                    )
+                ),
+            }
+        )
     return {"projects": items}
 
 
@@ -469,6 +497,37 @@ async def list_providers(request: Request) -> dict[str, Any]:
     return {"providers": mgr.db.list_providers()}
 
 
+@api_router.post("/providers", status_code=status.HTTP_201_CREATED)
+async def create_provider(
+    request: Request,
+    body: ProviderCreateRequest,
+) -> dict[str, Any]:
+    user = resolve_request_user(
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+    )
+    if not body.name.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El nombre o razón social del proveedor es obligatorio.",
+        )
+    mgr = _manager(request)
+    created = mgr.db.create_provider(
+        name=body.name,
+        rif=body.rif,
+        city=body.city,
+        contact=body.contact,
+    )
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="provider.create",
+        resource_type="provider",
+        resource_id=created["provider_id"],
+        details={"name": created["name"], "rif": created["rif"]},
+    )
+    return created
+
+
 @api_router.get("/providers/{provider_id}")
 async def get_provider_detail(request: Request, provider_id: str) -> dict[str, Any]:
     resolve_request_user(request, require_auth=False)
@@ -598,6 +657,66 @@ async def download_report_csv(request: Request, evaluation_id: str) -> Response:
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="comparativa_{evaluation_id}.csv"'
+        },
+    )
+
+
+@api_router.get("/reports/{evaluation_id}/salida.json")
+async def download_report_salida_json(request: Request, evaluation_id: str) -> Response:
+    from pathlib import Path
+    from app.services.batch_runner import (
+        RETO_OFICIAL,
+        get_git_commit_sha,
+        get_gitlab_repo_path,
+    )
+
+    mgr = _manager(request)
+    job = mgr.jobs.get(evaluation_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+
+    repo_dir = Path(__file__).resolve().parents[3]
+    try:
+        commit_sha = get_git_commit_sha(repo_dir)
+    except Exception:
+        commit_sha = "0" * 40
+    try:
+        repositorio = get_gitlab_repo_path(repo_dir)
+    except Exception:
+        repositorio = "hackathon-ia/propuesta_servicios"
+
+    inicio = report.get("started_at") or job.created_at
+    fin = report.get("finished_at") or job.finished_at or report.get("generated_at") or inicio
+    table = report.get("comparative_table", [])
+    ts_map = {
+        item["archivo"]: item["hora"]
+        for item in (report.get("processed_timestamps") or [])
+        if isinstance(item, dict) and item.get("archivo") and item.get("hora")
+    }
+    procesados = [
+        {
+            "archivo": row.get("filename") or f"{row['proposal_id']}.pdf",
+            "hora": ts_map.get(row.get("filename"), fin),
+        }
+        for row in table
+    ]
+    salida = {
+        "reto": RETO_OFICIAL,
+        "repositorio": repositorio,
+        "commit": commit_sha,
+        "inicio": inicio,
+        "fin": fin,
+        "procesados": procesados,
+        "ranking": [row["proposal_id"] for row in table],
+    }
+    return Response(
+        content=(json.dumps(salida, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="salida.json"'
         },
     )
 

@@ -24,6 +24,16 @@ def now_caracas_iso() -> str:
     return datetime.now(CARACAS_TZ).replace(microsecond=0).isoformat()
 
 
+def _clean_field(value: str | None) -> str:
+    """Limpia cadenas vacías o literales 'None'/'null'/'undefined' heredados."""
+    if value is None:
+        return ""
+    cleaned = str(value).strip()
+    if cleaned.lower() in {"none", "null", "undefined", "nan"}:
+        return ""
+    return cleaned
+
+
 def _normalize_provider_key(rif: str, name: str) -> str:
     clean_rif = re.sub(r"[^A-Z0-9]", "", (rif or "").upper())
     if clean_rif:
@@ -527,7 +537,11 @@ class PlatformDatabase:
         tco_usd: str,
         discard_codes: list[str],
     ) -> dict[str, Any]:
-        canonical = _normalize_provider_key(rif, name)
+        clean_name = _clean_field(name) or proposal_id
+        clean_rif = _clean_field(rif)
+        clean_city = _clean_field(city)
+        clean_contact = _clean_field(contact)
+        canonical = _normalize_provider_key(clean_rif, clean_name)
         now_ts = now_caracas_iso()
 
         with self.session() as s:
@@ -537,31 +551,31 @@ class PlatformDatabase:
             if prov is None:
                 prov_id = uuid.uuid4().hex[:12]
                 contact_enc = (
-                    self.vault.encrypt_text(contact, aad=f"prov:{prov_id}")
-                    if contact
+                    self.vault.encrypt_text(clean_contact, aad=f"prov:{prov_id}")
+                    if clean_contact
                     else None
                 )
                 prov = ProviderRow(
                     id=prov_id,
                     canonical_key=canonical,
-                    name=name or proposal_id,
-                    rif=rif or "",
-                    city=city or "",
+                    name=clean_name,
+                    rif=clean_rif,
+                    city=clean_city,
                     contact_enc=contact_enc,
                     last_seen_at=now_ts,
                 )
                 s.add(prov)
                 s.flush()
             else:
-                if name and len(name) > len(prov.name):
-                    prov.name = name
-                if rif and not prov.rif:
-                    prov.rif = rif
-                if city and not prov.city:
-                    prov.city = city
-                if contact and not prov.contact_enc:
+                if clean_name and len(clean_name) > len(prov.name):
+                    prov.name = clean_name
+                if clean_rif and not _clean_field(prov.rif):
+                    prov.rif = clean_rif
+                if clean_city and not _clean_field(prov.city):
+                    prov.city = clean_city
+                if clean_contact and not prov.contact_enc:
                     prov.contact_enc = self.vault.encrypt_text(
-                        contact, aad=f"prov:{prov.id}"
+                        clean_contact, aad=f"prov:{prov.id}"
                     )
                 prov.last_seen_at = now_ts
 
@@ -614,16 +628,16 @@ class PlatformDatabase:
         contact = ""
         if prov.contact_enc:
             try:
-                contact = self.vault.decrypt_text(
-                    prov.contact_enc, aad=f"prov:{prov.id}"
+                contact = _clean_field(
+                    self.vault.decrypt_text(prov.contact_enc, aad=f"prov:{prov.id}")
                 )
             except VaultError:
                 contact = ""
         return {
             "provider_id": prov.id,
-            "name": prov.name,
-            "rif": prov.rif,
-            "city": prov.city,
+            "name": _clean_field(prov.name) or "Proveedor sin nombre",
+            "rif": _clean_field(prov.rif),
+            "city": _clean_field(prov.city),
             "contact": contact,
             "total_participations": prov.total_participations,
             "valid_participations": prov.valid_participations,
@@ -653,10 +667,18 @@ class PlatformDatabase:
                 .where(ProviderHistoryRow.provider_id == provider_id)
                 .order_by(ProviderHistoryRow.recorded_at.desc())
             ).all()
+            proj_ids = {h.project_id for h in history if h.project_id}
+            proj_names: dict[str, str] = {}
+            if proj_ids:
+                for p in s.scalars(
+                    select(ProjectRow).where(ProjectRow.id.in_(proj_ids))
+                ).all():
+                    proj_names[p.id] = p.name
             data = self._serialize_provider(prov)
             data["history"] = [
                 {
                     "project_id": h.project_id,
+                    "project_name": proj_names.get(h.project_id, h.project_id),
                     "evaluation_id": h.evaluation_id,
                     "proposal_id": h.proposal_id,
                     "status": h.status,
@@ -667,6 +689,58 @@ class PlatformDatabase:
                 for h in history
             ]
             return data
+
+    def create_provider(
+        self,
+        name: str,
+        rif: str = "",
+        city: str = "",
+        contact: str = "",
+    ) -> dict[str, Any]:
+        """Crea o actualiza un proveedor en el directorio cifrado sin duplicar clave."""
+        clean_name = _clean_field(name)
+        clean_rif = _clean_field(rif)
+        clean_city = _clean_field(city)
+        clean_contact = _clean_field(contact)
+        canonical = _normalize_provider_key(clean_rif, clean_name)
+        now_ts = now_caracas_iso()
+
+        with self.session() as s:
+            prov = s.scalar(
+                select(ProviderRow).where(ProviderRow.canonical_key == canonical)
+            )
+            if prov is None:
+                prov_id = uuid.uuid4().hex[:12]
+                contact_enc = (
+                    self.vault.encrypt_text(clean_contact, aad=f"prov:{prov_id}")
+                    if clean_contact
+                    else None
+                )
+                prov = ProviderRow(
+                    id=prov_id,
+                    canonical_key=canonical,
+                    name=clean_name,
+                    rif=clean_rif,
+                    city=clean_city,
+                    contact_enc=contact_enc,
+                    last_seen_at=now_ts,
+                )
+                s.add(prov)
+            else:
+                if clean_name:
+                    prov.name = clean_name
+                if clean_rif:
+                    prov.rif = clean_rif
+                if clean_city:
+                    prov.city = clean_city
+                if clean_contact:
+                    prov.contact_enc = self.vault.encrypt_text(
+                        clean_contact, aad=f"prov:{prov.id}"
+                    )
+                prov.last_seen_at = now_ts
+            s.commit()
+            s.refresh(prov)
+            return self._serialize_provider(prov)
 
     def update_provider(
         self,
@@ -680,16 +754,17 @@ class PlatformDatabase:
             prov = s.get(ProviderRow, provider_id)
             if prov is None:
                 return None
-            if name is not None and name.strip():
-                prov.name = name.strip()
+            if name is not None and _clean_field(name):
+                prov.name = _clean_field(name)
             if rif is not None:
-                prov.rif = rif.strip()
+                prov.rif = _clean_field(rif)
             if city is not None:
-                prov.city = city.strip()
+                prov.city = _clean_field(city)
             if contact is not None:
+                clean_contact = _clean_field(contact)
                 prov.contact_enc = (
-                    self.vault.encrypt_text(contact.strip(), aad=f"prov:{prov.id}")
-                    if contact.strip()
+                    self.vault.encrypt_text(clean_contact, aad=f"prov:{prov.id}")
+                    if clean_contact
                     else None
                 )
             s.commit()

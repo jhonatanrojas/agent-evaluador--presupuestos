@@ -72,6 +72,16 @@ class IngestionError(Exception):
     """Error durante la validación o extracción multimodal de un documento."""
 
 
+def _clean_str(value: Any) -> str:
+    """Convierte None, null, undefined o marcadores vacíos en cadena vacía."""
+    if value is None:
+        return ""
+    cleaned = str(value).strip()
+    if cleaned.lower() in {"none", "null", "undefined", "nan", "n/a", "n/d"}:
+        return ""
+    return cleaned
+
+
 def parse_decimal(value: Any) -> Decimal | None:
     """Convierte números o cadenas monetarias ($1,310.00 / 15.120,00) a Decimal."""
     if value is None or isinstance(value, bool):
@@ -416,13 +426,13 @@ class MultimodalIngestor:
                         if txt:
                             page_texts.append(txt)
                         if page_idx == 1:
-                            provider_name = str(vision_data.get("provider_name", ""))
-                            provider_rif = str(vision_data.get("provider_rif", ""))
-                            provider_city = str(vision_data.get("provider_city", ""))
-                            reference_code = str(vision_data.get("reference_code", ""))
-                            warranty = str(vision_data.get("warranty", ""))
-                            payment_terms = str(vision_data.get("payment_terms", ""))
-                            notes = str(vision_data.get("notes", ""))
+                            provider_name = _clean_str(vision_data.get("provider_name"))
+                            provider_rif = _clean_str(vision_data.get("provider_rif"))
+                            provider_city = _clean_str(vision_data.get("provider_city"))
+                            reference_code = _clean_str(vision_data.get("reference_code"))
+                            warranty = _clean_str(vision_data.get("warranty"))
+                            payment_terms = _clean_str(vision_data.get("payment_terms"))
+                            notes = _clean_str(vision_data.get("notes"))
                             declared_total = parse_decimal(vision_data.get("declared_total"))
                         line_items.extend(
                             self._parse_vision_line_items(vision_data.get("line_items"))
@@ -796,16 +806,16 @@ class MultimodalIngestor:
                 system_prompt=_VISION_SYSTEM_PROMPT,
                 user_prompt=_VISION_USER_PROMPT,
             )
-            transcription = str(vision_data.get("transcription", "")).strip()
-            provider_name = str(vision_data.get("provider_name", ""))
-            provider_rif = str(vision_data.get("provider_rif", ""))
-            provider_city = str(vision_data.get("provider_city", ""))
-            provider_contact = str(vision_data.get("provider_contact", ""))
-            reference_code = str(vision_data.get("reference_code", ""))
-            currency = str(vision_data.get("currency", "USD") or "USD")
-            warranty = str(vision_data.get("warranty", ""))
-            payment_terms = str(vision_data.get("payment_terms", ""))
-            notes = str(vision_data.get("notes", ""))
+            transcription = _clean_str(vision_data.get("transcription"))
+            provider_name = _clean_str(vision_data.get("provider_name"))
+            provider_rif = _clean_str(vision_data.get("provider_rif"))
+            provider_city = _clean_str(vision_data.get("provider_city"))
+            provider_contact = _clean_str(vision_data.get("provider_contact"))
+            reference_code = _clean_str(vision_data.get("reference_code"))
+            currency = _clean_str(vision_data.get("currency")) or "USD"
+            warranty = _clean_str(vision_data.get("warranty"))
+            payment_terms = _clean_str(vision_data.get("payment_terms"))
+            notes = _clean_str(vision_data.get("notes"))
             declared_total = parse_decimal(vision_data.get("declared_total"))
             line_items = self._parse_vision_line_items(vision_data.get("line_items"))
 

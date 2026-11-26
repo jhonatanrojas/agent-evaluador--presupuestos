@@ -371,7 +371,56 @@ class DocumentRagChat:
                     "mode": "deterministic_rag",
                 }
 
-        if any(k in q_norm for k in ("costo", "tco", "precio", "bcv", "flete", "barat", "econom")):
+        if any(k in q_norm for k in ("diferencia", "compara", "#1", "#2", "segundo")):
+            valid_rows = [r for r in table if r["status"] == "valid"]
+            if len(valid_rows) >= 2:
+                r1, r2 = valid_rows[0], valid_rows[1]
+                s1 = r1.get("technical_score", {})
+                s2 = r2.get("technical_score", {})
+                diff_usd = r2["tco_usd"] - r1["tco_usd"]
+                return {
+                    "answer": (
+                        f"Comparativa técnica y financiera entre #1 y #2:\n"
+                        f"• #1 {r1['provider_name']} ({r1['proposal_id']}): Puntaje {r1['overall_score']:.1f}/100 "
+                        f"(Rendimiento {s1.get('performance_score', 0):.0f}, Protección {s1.get('protection_peripherals_score', 0):.0f}, "
+                        f"Garantía {s1.get('warranty_support_score', 0):.0f}) — TCO ${r1['tco_usd']:,.2f} USD.\n"
+                        f"• #2 {r2['provider_name']} ({r2['proposal_id']}): Puntaje {r2['overall_score']:.1f}/100 "
+                        f"(Rendimiento {s2.get('performance_score', 0):.0f}, Protección {s2.get('protection_peripherals_score', 0):.0f}, "
+                        f"Garantía {s2.get('warranty_support_score', 0):.0f}) — TCO ${r2['tco_usd']:,.2f} USD.\n"
+                        f"Diferencia TCO: ${abs(diff_usd):,.2f} USD {'más económica la #1' if diff_usd >= 0 else 'más costosa la #1, compensado por su calidad técnica/protección'}."
+                    ),
+                    "citations": [
+                        {"source_id": r1["proposal_id"], "title": r1["provider_name"]},
+                        {"source_id": r2["proposal_id"], "title": r2["provider_name"]},
+                    ],
+                    "grounded": True,
+                    "mode": "deterministic_rag",
+                }
+
+        if any(k in q_norm for k in ("flete", "oculto", "recargo", "traslado")):
+            with_extras = [
+                r
+                for r in table
+                if (r.get("shipping_freight_usd", 0) + r.get("hidden_surcharges_usd", 0) + r.get("installation_usd", 0)) > 0
+            ]
+            if with_extras:
+                lines = [
+                    f"• {r['provider_name']} ({r['proposal_id']}, {r['status']}): Declarado ${r['declared_total_usd']:,.2f} + "
+                    f"Flete ${r['shipping_freight_usd']:,.2f} + Inst. ${r['installation_usd']:,.2f} + "
+                    f"Recargos ${r['hidden_surcharges_usd']:,.2f} = TCO ${r['tco_usd']:,.2f} USD"
+                    for r in with_extras
+                ]
+                return {
+                    "answer": "Propuestas con costos de flete, instalación o recargos ocultos detectados:\n" + "\n".join(lines),
+                    "citations": [
+                        {"source_id": r["proposal_id"], "title": r["provider_name"]}
+                        for r in with_extras
+                    ],
+                    "grounded": True,
+                    "mode": "deterministic_rag",
+                }
+
+        if any(k in q_norm for k in ("costo", "tco", "precio", "bcv", "barat", "econom")):
             valid_rows = sorted(
                 [r for r in table if r["status"] == "valid"],
                 key=lambda r: r["tco_usd"],
