@@ -8,6 +8,7 @@ import {
   subscribeEvaluationStream,
 } from './api';
 import { HeaderBar } from './components/HeaderBar';
+import { ProcessStepper } from './components/ProcessStepper';
 import { UploadWorkspace } from './components/UploadWorkspace';
 import { AgentTracePanel } from './components/AgentTracePanel';
 import { FeasibilityReport } from './components/FeasibilityReport';
@@ -16,7 +17,17 @@ import { ProjectsPanel } from './components/ProjectsPanel';
 import { ProvidersPanel } from './components/ProvidersPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
 
+function resolveInitialTheme() {
+  try {
+    const saved = window.localStorage.getItem('theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
 export default function App() {
+  const [theme, setTheme] = useState(resolveInitialTheme);
   const [health, setHealth] = useState(null);
   const [activeTab, setActiveTab] = useState('evaluate');
   const [currentUser, setCurrentUser] = useState(null);
@@ -39,6 +50,15 @@ export default function App() {
   const unsubscribeRef = useRef(null);
 
   useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem('theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  useEffect(() => {
     checkHealth()
       .then(setHealth)
       .catch(() => setHealth(null));
@@ -50,6 +70,10 @@ export default function App() {
       unsubscribeRef.current?.();
     };
   }, []);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   const handleLogout = () => {
     setStoredToken('');
@@ -137,7 +161,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-institutional text-slate-900 dark:text-slate-100 transition-colors duration-200">
       <HeaderBar
         health={health}
         activeTab={activeTab}
@@ -147,11 +171,20 @@ export default function App() {
         onLogout={handleLogout}
         onReset={handleReset}
         showReset={Boolean(report || traceEvents.length > 0)}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
         {activeTab === 'evaluate' && (
           <>
+            <ProcessStepper
+              hasProjectData={Boolean(projectName.trim() || projectFile)}
+              proposalCount={proposalFiles.length}
+              isRunning={isRunning}
+              hasReport={Boolean(report)}
+            />
+
             {!report && (
               <UploadWorkspace
                 projectName={projectName}
@@ -178,9 +211,15 @@ export default function App() {
               events={traceEvents}
               progress={progress}
               isRunning={isRunning}
+              totalProposals={proposalFiles.length}
+              report={report}
             />
 
-            <FeasibilityReport report={report} currentUser={currentUser} />
+            <FeasibilityReport
+              report={report}
+              currentUser={currentUser}
+              onOpenLogin={() => setLoginOpen(true)}
+            />
           </>
         )}
 
@@ -191,9 +230,20 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'providers' && <ProvidersPanel />}
+        {activeTab === 'providers' && (
+          <ProvidersPanel
+            currentUser={currentUser}
+            onOpenEvaluation={handleOpenEvaluation}
+            onOpenLogin={() => setLoginOpen(true)}
+          />
+        )}
 
-        {activeTab === 'audit' && <AuditLogPanel currentUser={currentUser} />}
+        {activeTab === 'audit' && (
+          <AuditLogPanel
+            currentUser={currentUser}
+            onOpenLogin={() => setLoginOpen(true)}
+          />
+        )}
       </main>
 
       <LoginModal
