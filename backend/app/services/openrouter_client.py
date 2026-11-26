@@ -1,4 +1,4 @@
-"""Cliente asíncrono unificado para OpenRouter (chat y visión multimodal)."""
+"""Cliente asíncrono unificado para OpenRouter (chat, visión multimodal y embeddings)."""
 
 from __future__ import annotations
 
@@ -63,8 +63,9 @@ class OpenRouterClient:
         self,
         api_key: str,
         base_url: str = "https://openrouter.ai/api/v1",
-        vision_model: str = "google/gemini-2.5-flash",
-        reasoning_model: str = "google/gemini-2.5-pro",
+        vision_model: str = "google/gemma-4-31b-it",
+        reasoning_model: str = "deepseek/deepseek-v4.1-flash",
+        embedding_model: str = "baai/bge-m3",
         site_url: str = "https://localhost:8443",
         app_name: str = "PropuestaServiciosAuditor",
         timeout_seconds: float = 60.0,
@@ -81,6 +82,7 @@ class OpenRouterClient:
         self.base_url = normalized_url
         self.vision_model = vision_model
         self.reasoning_model = reasoning_model
+        self.embedding_model = embedding_model
         self.site_url = site_url
         self.app_name = app_name
         self.timeout_seconds = timeout_seconds
@@ -101,6 +103,7 @@ class OpenRouterClient:
             base_url=cfg.openrouter_base_url,
             vision_model=cfg.openrouter_vision_model,
             reasoning_model=cfg.openrouter_reasoning_model,
+            embedding_model=cfg.openrouter_embedding_model,
             site_url=cfg.openrouter_site_url,
             app_name=cfg.openrouter_app_name,
             timeout_seconds=cfg.openrouter_timeout_seconds,
@@ -124,9 +127,11 @@ class OpenRouterClient:
             "X-Title": self.app_name,
         }
 
-    async def _post_chat_completions(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _post_with_retry(
+        self, endpoint: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         headers = self._build_headers()
-        endpoint = f"{self.base_url}/chat/completions"
+        current_payload = dict(payload)
 
         async with self._semaphore:
             async with httpx.AsyncClient(
@@ -137,38 +142,50 @@ class OpenRouterClient:
                 for attempt in range(self.max_retries):
                     try:
                         response = await client.post(
-                            endpoint, headers=headers, json=payload
+                            endpoint, headers=headers, json=current_payload
                         )
+                        if (
+                            response.status_code == 400
+                            and "response_format" in current_payload
+                        ):
+                            # Algunos proveedores en OpenRouter no aceptan response_format
+                            current_payload.pop("response_format", None)
+                            response = await client.post(
+                                endpoint, headers=headers, json=current_payload
+                            )
                         if response.status_code in _RETRYABLE_STATUS_CODES:
                             last_error = OpenRouterError(
-                                f"HTTP {response.status_code} desde OpenRouter"
+                                f"HTTP {response.status_code} desde OpenRouter: {response.text[:200]}"
                             )
                             if attempt < self.max_retries - 1:
-                                await asyncio.sleep(0.4 * (2**attempt))
+                                await asyncio.sleep(0.5 * (2**attempt))
                                 continue
                             raise last_error
                         if response.status_code >= 400:
                             raise OpenRouterError(
                                 f"Error OpenRouter HTTP {response.status_code}: {response.text[:300]}"
                             )
-                        data = response.json()
-                        choices = data.get("choices") or []
-                        if not choices:
-                            raise OpenRouterError(
-                                "Respuesta de OpenRouter sin choices."
-                            )
-                        content = choices[0].get("message", {}).get("content", "")
-                        return _parse_json_content(content)
+                        return response.json()
                     except (httpx.TimeoutException, httpx.TransportError) as exc:
                         last_error = exc
                         if attempt < self.max_retries - 1:
-                            await asyncio.sleep(0.4 * (2**attempt))
+                            await asyncio.sleep(0.5 * (2**attempt))
                             continue
                         raise OpenRouterError(
                             f"Fallo de red hacia OpenRouter: {exc}"
                         ) from exc
 
                 raise OpenRouterError(f"Fallo agotando reintentos: {last_error}")
+
+    async def _post_chat_completions(self, payload: dict[str, Any]) -> dict[str, Any]:
+        data = await self._post_with_retry(
+            f"{self.base_url}/chat/completions", payload
+        )
+        choices = data.get("choices") or []
+        if not choices:
+            raise OpenRouterError("Respuesta de OpenRouter sin choices.")
+        content = choices[0].get("message", {}).get("content", "")
+        return _parse_json_content(content)
 
     async def chat_json(
         self,
@@ -216,3 +233,24 @@ class OpenRouterClient:
             ],
         }
         return await self._post_chat_completions(payload)
+
+    async def embed_texts(
+        self,
+        texts: list[str],
+        model: str | None = None,
+    ) -> list[list[float]]:
+        """Genera embeddings vectoriales vía OpenRouter (/embeddings)."""
+        if not texts:
+            return []
+        payload: dict[str, Any] = {
+            "model": model or self.embedding_model,
+            "input": texts,
+        }
+        data = await self._post_with_retry(f"{self.base_url}/embeddings", payload)
+        items = sorted(data.get("data") or [], key=lambda d: d.get("index", 0))
+        vectors = [item["embedding"] for item in items if "embedding" in item]
+        if len(vectors) != len(texts):
+            raise OpenRouterError(
+                f"Se esperaban {len(texts)} embeddings y se recibieron {len(vectors)}."
+            )
+        return vectors

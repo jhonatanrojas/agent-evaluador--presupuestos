@@ -390,6 +390,9 @@ async def stream_evaluation_events(
     async def event_generator():
         async for ev in mgr.stream_events(evaluation_id):
             event_name = ev.get("type", "trace")
+            if event_name == "ping":
+                yield ": keepalive\n\n"
+                continue
             data_str = json.dumps(ev, ensure_ascii=False)
             yield f"event: {event_name}\ndata: {data_str}\n\n"
 

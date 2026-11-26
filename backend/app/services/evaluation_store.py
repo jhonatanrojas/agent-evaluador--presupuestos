@@ -471,7 +471,13 @@ class EvaluationManager:
             if job.done:
                 return
             while True:
-                item = await queue.get()
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    if job.done:
+                        break
+                    yield {"type": "ping", "seq": 0}
+                    continue
                 if item is None:
                     break
                 if item["seq"] > last_seq:

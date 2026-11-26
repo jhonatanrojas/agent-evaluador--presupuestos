@@ -47,12 +47,24 @@ _VISION_SYSTEM_PROMPT = (
 )
 
 _VISION_USER_PROMPT = (
-    "Extrae los datos estructurados de esta propuesta de servicios en JSON con las claves: "
-    "provider_name (str), provider_rif (str), provider_city (str), provider_contact (str), "
-    "reference_code (str), currency (str, ej. 'USD' o 'VES'), "
-    "line_items (lista de objetos con item_name, specification, quantity, unit_price, "
-    "declared_subtotal, currency), declared_total (numero o null), warranty (str), "
-    "payment_terms (str), notes (str), y transcription (str con todo el texto visible)."
+    "Extrae con precisión todos los datos visibles de esta cotización o chat en un JSON válido con las claves exactas:\n"
+    "- provider_name (str): nombre o razón social del proveedor\n"
+    "- provider_rif (str): RIF si aparece (ej. J-12345678-9)\n"
+    "- provider_city (str): ciudad/ubicación si aparece\n"
+    "- provider_contact (str): teléfono, representante o correo si aparece\n"
+    "- reference_code (str): código REF-XXXX o N° COT si aparece\n"
+    "- currency (str): 'USD' o 'VES'\n"
+    "- line_items (lista): cada concepto con precio o equipo relevante como objeto con "
+    "{item_name, specification, quantity, unit_price, declared_subtotal, currency}. "
+    "IMPORTANTE: Si hay 'Estación Estudiantes' (ej. 10 unidades) y 'Estación Docente' (ej. 1 unidad), "
+    "incluye ambos con su especificación técnica literal completa (CPU, arquitectura/año, placa madre exacta con sufijo D4/DDR4/DDR5, RAM, disco, GPU) "
+    "y también incluye ítems separados para Envío (quantity=1), Instalación (quantity=1) y Periféricos/Protección/Software si aparecen. "
+    "Verifica cada dígito de precios unitarios y totales con exactitud (no confundas 1,290 con 1,200).\n"
+    "- declared_total (number o null): monto total general declarado\n"
+    "- warranty (str): garantía y tiempo de soporte\n"
+    "- payment_terms (str): condiciones de pago\n"
+    "- notes (str): notas comerciales, condiciones de software (ej. evaluación/licencia anual), fletes o letra pequeña\n"
+    "- transcription (str): transcripción literal y completa de todo el texto visible en la imagen."
 )
 
 

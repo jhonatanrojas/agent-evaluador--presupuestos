@@ -42,6 +42,7 @@ class BaseStructureAndHealthTests(unittest.TestCase):
             "OPENROUTER_BASE_URL=",
             "OPENROUTER_VISION_MODEL=",
             "OPENROUTER_REASONING_MODEL=",
+            "OPENROUTER_EMBEDDING_MODEL=",
             "VAULT_MASTER_KEY=",
             "JWT_SECRET_KEY=",
         ):
