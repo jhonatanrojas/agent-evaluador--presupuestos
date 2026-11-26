@@ -33,6 +33,7 @@ export async function fetchBcvRate() {
 export async function loginUser(username, password) {
   const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   });
@@ -42,10 +43,26 @@ export async function loginUser(username, password) {
   return body;
 }
 
+export async function logoutUser() {
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+  } catch {
+    // ignore network errors during logout
+  }
+  setStoredToken('');
+}
+
 export async function getMe() {
   const token = getStoredToken();
   if (!token) return null;
-  const res = await fetch(`${API_BASE}/auth/me`, { headers: authHeaders() });
+  const res = await fetch(`${API_BASE}/auth/me`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
   if (!res.ok) {
     setStoredToken('');
     return null;
@@ -54,14 +71,21 @@ export async function getMe() {
 }
 
 export async function listProjects() {
-  const res = await fetch(`${API_BASE}/projects`, { headers: authHeaders() });
-  if (!res.ok) throw new Error('Error cargando proyectos');
+  const res = await fetch(`${API_BASE}/projects`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'Error cargando proyectos');
+  }
   return res.json();
 }
 
 export async function updateProjectStatus(projectId, payload) {
   const res = await fetch(`${API_BASE}/projects/${projectId}/status`, {
     method: 'PATCH',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
@@ -73,6 +97,7 @@ export async function updateProjectStatus(projectId, payload) {
 export async function runEvaluationFormData(formData) {
   const res = await fetch(`${API_BASE}/evaluations/run`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(),
     body: formData,
   });
@@ -85,6 +110,7 @@ export async function runEvaluationFormData(formData) {
 
 export async function fetchReport(evaluationId) {
   const res = await fetch(`${API_BASE}/reports/${evaluationId}`, {
+    credentials: 'same-origin',
     headers: authHeaders(),
   });
   if (!res.ok && res.status !== 202) {
@@ -96,6 +122,7 @@ export async function fetchReport(evaluationId) {
 
 export async function listReviews(evaluationId) {
   const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/reviews`, {
+    credentials: 'same-origin',
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Error obteniendo revisiones');
@@ -105,6 +132,7 @@ export async function listReviews(evaluationId) {
 export async function createReview(evaluationId, payload) {
   const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/reviews`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
@@ -116,6 +144,7 @@ export async function createReview(evaluationId, payload) {
 export async function askRagChat(evaluationId, question) {
   const res = await fetch(`${API_BASE}/evaluations/${evaluationId}/chat`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ question }),
   });
@@ -125,13 +154,20 @@ export async function askRagChat(evaluationId, question) {
 }
 
 export async function listProviders() {
-  const res = await fetch(`${API_BASE}/providers`, { headers: authHeaders() });
-  if (!res.ok) throw new Error('Error cargando proveedores');
+  const res = await fetch(`${API_BASE}/providers`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'Error cargando proveedores');
+  }
   return res.json();
 }
 
 export async function getProviderDetail(providerId) {
   const res = await fetch(`${API_BASE}/providers/${providerId}`, {
+    credentials: 'same-origin',
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Error cargando historial del proveedor');
@@ -141,6 +177,7 @@ export async function getProviderDetail(providerId) {
 export async function createProvider(payload) {
   const res = await fetch(`${API_BASE}/providers`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
@@ -152,6 +189,7 @@ export async function createProvider(payload) {
 export async function updateProvider(providerId, payload) {
   const res = await fetch(`${API_BASE}/providers/${providerId}`, {
     method: 'PATCH',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
@@ -161,14 +199,19 @@ export async function updateProvider(providerId, payload) {
 }
 
 export async function listAuditLogs() {
-  const res = await fetch(`${API_BASE}/audit-logs`, { headers: authHeaders() });
+  const res = await fetch(`${API_BASE}/audit-logs`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.detail || 'Inicie sesión para consultar la bitácora');
   return body;
 }
 
 export function subscribeEvaluationStream(evaluationId, { onTrace, onComplete, onError }) {
-  const source = new EventSource(`${API_BASE}/evaluations/${evaluationId}/stream`);
+  const source = new EventSource(`${API_BASE}/evaluations/${evaluationId}/stream`, {
+    withCredentials: true,
+  });
 
   source.addEventListener('trace', (ev) => {
     try {

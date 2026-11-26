@@ -22,25 +22,31 @@ from app.services.market_search import MarketPriceResearcher
 def _score_performance(proposal: IngestedProposal) -> tuple[float, list[str]]:
     text = _full_proposal_text(proposal).lower()
     reasons: list[str] = []
-    score = 40.0
+    score = 30.0
 
     # CPU
-    if "14700k" in text or "7900" in text:
+    if "14700k" in text:
         score += 22.0
-        reasons.append("CPU gama alta multi-hilo para docente/renderizado")
+        reasons.append("CPU gama alta i7-14700K multi-hilo para docente/renderizado")
+    elif "7900" in text:
+        score += 20.0
+        reasons.append("CPU gama alta Ryzen 9 7900 multi-hilo para docente/renderizado")
     elif "13700" in text or "14700" in text or "7700" in text:
-        score += 18.0
+        score += 16.0
         reasons.append("CPU 8–16 núcleos de generación vigente")
     elif "7600x" in text or "7600" in text or "14400" in text:
-        score += 13.0
+        score += 12.0
         reasons.append("CPU 6–10 núcleos media-alta")
 
     # GPU para 3D / CUDA / Video
-    if "4070 super" in text or ("4070" in text and "12gb" in text):
+    if "4070 super" in text:
+        score += 26.0
+        reasons.append("GPU RTX 4070 / 4070 Super 12GB en laboratorio para diseño 3D y CUDA")
+    elif "4070" in text and "4060" not in text:
         score += 22.0
-        reasons.append("GPU RTX 4070 / Super 12GB ideal para diseño 3D y CUDA")
+        reasons.append("GPU RTX 4070 12GB ideal para diseño 3D y CUDA")
     elif "4060 ti" in text and "16gb" in text:
-        score += 19.5
+        score += 20.0
         reasons.append("GPU RTX 4060 Ti 16GB VRAM para modelado y edición pesada")
     elif "4060 ti" in text:
         score += 16.0
@@ -48,10 +54,10 @@ def _score_performance(proposal: IngestedProposal) -> tuple[float, list[str]]:
         score += 13.0
         reasons.append("GPU RTX 4060 8GB con aceleración CUDA")
     elif "3060" in text and "12gb" in text:
-        score += 12.0
+        score += 11.0
         reasons.append("GPU RTX 3060 12GB VRAM")
     elif "rx 7600" in text:
-        score += 10.0
+        score += 9.0
 
     # RAM y Almacenamiento
     if "64gb" in text and "32gb" in text:
@@ -62,9 +68,12 @@ def _score_performance(proposal: IngestedProposal) -> tuple[float, list[str]]:
     else:
         score += 3.0
 
-    if "2tb" in text or ("1tb" in text and "512gb" not in text):
+    if "2tb" in text:
         score += 6.0
         reasons.append("Almacenamiento NVMe de 1TB–2TB")
+    elif "1tb" in text and "512gb" not in text:
+        score += 5.0
+        reasons.append("Almacenamiento NVMe de 1TB en todas las estaciones")
     elif "1tb" in text:
         score += 4.0
     else:

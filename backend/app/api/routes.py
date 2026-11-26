@@ -12,6 +12,7 @@ from pydantic import ConfigDict
 
 from app.models.proposal import StrictModel
 from app.security.auth_rbac import (
+    AUTH_COOKIE_NAME,
     ROLE_LABELS,
     authenticate_user,
     create_access_token,
@@ -92,7 +93,7 @@ def _parse_optional_decimal(raw: str | None) -> Decimal | None:
 
 # --- Autenticación y RBAC ---
 @api_router.post("/auth/login")
-async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
+async def login(request: Request, response: Response, body: LoginRequest) -> dict[str, Any]:
     mgr = _manager(request)
     user = authenticate_user(mgr.db, body.username, body.password)
     if user is None:
@@ -115,6 +116,19 @@ async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
         role=user.role,
         secret_key=request.app.state.jwt_secret,
     )
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/api/v1",
+        max_age=480 * 60,
+    )
     mgr.db.append_audit_log(
         username=user.username,
         role=user.role,
@@ -133,6 +147,12 @@ async def login(request: Request, body: LoginRequest) -> dict[str, Any]:
             "role_label": ROLE_LABELS.get(user.role, user.role),
         },
     }
+
+
+@api_router.post("/auth/logout")
+async def logout(response: Response) -> dict[str, str]:
+    response.delete_cookie(key=AUTH_COOKIE_NAME, path="/api/v1")
+    return {"status": "ok"}
 
 
 @api_router.get("/auth/me")
@@ -157,7 +177,7 @@ async def create_project(
     project_file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     user = resolve_request_user(
-        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=True
     )
     mgr = _manager(request)
     pdf_bytes = await project_file.read() if project_file is not None else None
@@ -198,7 +218,7 @@ async def create_project(
 
 @api_router.get("/projects")
 async def list_projects(request: Request) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     items = []
     for p in reversed(list(mgr.projects.values())):
@@ -239,7 +259,7 @@ async def list_projects(request: Request) -> dict[str, Any]:
 
 @api_router.get("/projects/{project_id}")
 async def get_project(request: Request, project_id: str) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     project = mgr.projects.get(project_id)
     if project is None:
@@ -308,7 +328,7 @@ async def upload_proposals(
     files: list[UploadFile] = File(...),
 ) -> dict[str, Any]:
     user = resolve_request_user(
-        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=True
     )
     mgr = _manager(request)
     if project_id not in mgr.projects:
@@ -346,13 +366,13 @@ async def run_evaluation(
     location: str = Form("Caracas"),
     reference_budget_usd: str | None = Form(None),
     bcv_rate_usd_ves: str | None = Form(None),
-    enable_live_web: bool = Form(False),
+    enable_live_web: bool = Form(True),
     use_llm_crosscheck: bool = Form(False),
     project_file: UploadFile | None = File(None),
     proposals: list[UploadFile] = File(default=[]),
 ) -> dict[str, Any]:
     user = resolve_request_user(
-        request, required_roles=("evaluador", "aprobador"), require_auth=False
+        request, required_roles=("evaluador", "aprobador"), require_auth=True
     )
     mgr = _manager(request)
     bcv_dec = _parse_optional_decimal(bcv_rate_usd_ves)
@@ -412,6 +432,7 @@ async def run_evaluation(
 async def stream_evaluation_events(
     request: Request, evaluation_id: str
 ) -> StreamingResponse:
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -465,7 +486,7 @@ async def create_human_review(
 
 @api_router.get("/evaluations/{evaluation_id}/reviews")
 async def get_human_reviews(request: Request, evaluation_id: str) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     try:
         reviews = mgr.list_human_reviews(evaluation_id)
@@ -480,7 +501,7 @@ async def chat_with_documents(
     evaluation_id: str,
     body: RagChatRequest,
 ) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -493,7 +514,7 @@ async def chat_with_documents(
 # --- Directorio y Antecedentes de Proveedores ---
 @api_router.get("/providers")
 async def list_providers(request: Request) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     return {"providers": mgr.db.list_providers()}
 
@@ -504,7 +525,7 @@ async def create_provider(
     body: ProviderCreateRequest,
 ) -> dict[str, Any]:
     user = resolve_request_user(
-        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=False
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=True
     )
     if not body.name.strip():
         raise HTTPException(
@@ -531,7 +552,7 @@ async def create_provider(
 
 @api_router.get("/providers/{provider_id}")
 async def get_provider_detail(request: Request, provider_id: str) -> dict[str, Any]:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     detail = mgr.db.get_provider_detail(provider_id)
     if detail is None:
@@ -572,7 +593,7 @@ async def update_provider(
 # --- Reportes y Exportación ---
 @api_router.get("/reports/{evaluation_id}")
 async def get_report(request: Request, evaluation_id: str) -> Response:
-    resolve_request_user(request, require_auth=False)
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     job = mgr.jobs.get(evaluation_id)
     if job is None:
@@ -592,6 +613,7 @@ async def get_report(request: Request, evaluation_id: str) -> Response:
 
 @api_router.get("/reports/{evaluation_id}/markdown")
 async def download_report_markdown(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -610,6 +632,7 @@ async def download_report_markdown(request: Request, evaluation_id: str) -> Resp
 
 @api_router.get("/reports/{evaluation_id}/pdf")
 async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -628,6 +651,7 @@ async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
 
 @api_router.get("/reports/{evaluation_id}/xlsx")
 async def download_report_xlsx(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -646,6 +670,7 @@ async def download_report_xlsx(request: Request, evaluation_id: str) -> Response
 
 @api_router.get("/reports/{evaluation_id}/csv")
 async def download_report_csv(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
@@ -670,6 +695,7 @@ async def get_bcv_rate() -> dict[str, Any]:
 
 @api_router.get("/reports/{evaluation_id}/salida.json")
 async def download_report_salida_json(request: Request, evaluation_id: str) -> Response:
+    resolve_request_user(request, require_auth=True)
     from pathlib import Path
     from app.services.batch_runner import (
         RETO_OFICIAL,

@@ -40,7 +40,7 @@ const STAGE_FILTERS = [
   'Cerrado',
 ];
 
-export function ProjectsPanel({ currentUser, onOpenEvaluation }) {
+export function ProjectsPanel({ currentUser, onOpenEvaluation, onOpenLogin }) {
   const [projects, setProjects] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -48,6 +48,12 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation }) {
   const [search, setSearch] = useState('');
 
   const load = async () => {
+    if (!currentUser) {
+      setProjects([]);
+      setError('');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -62,7 +68,7 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation }) {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [currentUser]);
 
   const handleTransition = async (projectId, status) => {
     setError('');
@@ -150,7 +156,22 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation }) {
         </div>
       )}
 
-      {loading ? (
+      {!currentUser ? (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 p-6 text-center space-y-3">
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+            Inicia sesión con tu perfil institucional RBAC para consultar el historial cifrado de proyectos.
+          </p>
+          {onOpenLogin && (
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+            >
+              Iniciar Sesión RBAC
+            </button>
+          )}
+        </div>
+      ) : loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Cargando proyectos...</p>
       ) : filteredProjects.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400">

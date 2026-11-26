@@ -51,6 +51,8 @@ def _parse_json_content(raw_content: str) -> dict[str, Any]:
                 f"JSON inválido recibido desde OpenRouter: {exc}"
             ) from exc
 
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+        parsed = parsed[0]
     if not isinstance(parsed, dict):
         raise OpenRouterError("Se esperaba un objeto JSON en la respuesta del modelo.")
     return parsed

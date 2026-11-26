@@ -64,8 +64,37 @@ _VISION_USER_PROMPT = (
     "- warranty (str): garantía y tiempo de soporte\n"
     "- payment_terms (str): condiciones de pago\n"
     "- notes (str): notas comerciales, condiciones de software (ej. evaluación/licencia anual), fletes o letra pequeña\n"
+    "- peripherals (objeto): {\"has_monitor\": bool, \"has_keyboard\": bool, \"has_mouse\": bool, \"has_electrical_protection\": bool, \"summary\": str}. "
+    "Marca has_mouse=true cuando aparezca cualquier ratón/mouse o modelo de ratón (Logitech G/M, Redragon M, Genius, combo teclado/ratón, ergonómico, etc.) y false si no aparece ninguno.\n"
     "- transcription (str): transcripción literal y completa de todo el texto visible en la imagen."
 )
+
+_VISION_RECHECK_PROMPT = (
+    "Verifica DÍGITO A DÍGITO los precios unitarios, cantidades, subtotales y el total general declarado en esta imagen. "
+    "Presta especial atención a dígitos similares (ej. 1,290 vs 1,200 o G305/M650 vs G505/M50). "
+    "Responde únicamente en JSON válido con las claves: "
+    "{\"line_items\": [{\"item_name\": str, \"specification\": str, \"quantity\": number, \"unit_price\": number, \"declared_subtotal\": number|null, \"currency\": str}], "
+    "\"declared_total\": number|null}."
+)
+
+
+def _normalize_peripherals(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        "has_monitor": bool(raw.get("has_monitor")),
+        "has_keyboard": bool(raw.get("has_keyboard")),
+        "has_mouse": bool(raw.get("has_mouse")),
+        "has_electrical_protection": bool(raw.get("has_electrical_protection")),
+        "summary": sanitize_text(_clean_str(raw.get("summary"))),
+    }
+
+
+def _arithmetic_gap(line_items: list[LineItem], declared_total: Decimal | None) -> Decimal | None:
+    if declared_total is None or not line_items:
+        return None
+    computed_sum = sum((it.quantity * it.unit_price for it in line_items), Decimal("0.00"))
+    return abs(computed_sum - declared_total)
 
 
 class IngestionError(Exception):
@@ -396,6 +425,7 @@ class MultimodalIngestor:
             "not_needed"
         )
         warnings: list[str] = []
+        extra_metadata: dict[str, Any] = {}
 
         if len(sanitized_text.strip()) >= 80:
             parsed = self._parse_pdf_structure(raw_bytes, sanitized_text)
@@ -434,6 +464,9 @@ class MultimodalIngestor:
                             payment_terms = _clean_str(vision_data.get("payment_terms"))
                             notes = _clean_str(vision_data.get("notes"))
                             declared_total = parse_decimal(vision_data.get("declared_total"))
+                            periph = _normalize_peripherals(vision_data.get("peripherals"))
+                            if periph:
+                                extra_metadata["peripherals"] = periph
                         line_items.extend(
                             self._parse_vision_line_items(vision_data.get("line_items"))
                         )
@@ -472,6 +505,7 @@ class MultimodalIngestor:
             visible_text=sanitized_text,
             injection_report=report,
             vision_status=vision_status,
+            metadata=extra_metadata,
             warnings=warnings,
         )
 
@@ -797,6 +831,7 @@ class MultimodalIngestor:
             "not_needed"
         )
         warnings: list[str] = []
+        peripherals_meta: dict[str, Any] = {}
 
         if self.openrouter_client and self.openrouter_client.is_configured():
             mime = "image/jpeg" if source_format == "jpg" else "image/png"
@@ -818,6 +853,35 @@ class MultimodalIngestor:
             notes = _clean_str(vision_data.get("notes"))
             declared_total = parse_decimal(vision_data.get("declared_total"))
             line_items = self._parse_vision_line_items(vision_data.get("line_items"))
+            peripherals_meta = _normalize_peripherals(vision_data.get("peripherals"))
+
+            # Segundo paso acotado si hay discrepancia numérica en la lectura visual inicial
+            initial_gap = _arithmetic_gap(line_items, declared_total)
+            if initial_gap is not None and initial_gap > Decimal("0.02"):
+                try:
+                    recheck_data = await self.openrouter_client.extract_vision_json(
+                        image_bytes=raw_bytes,
+                        mime_type=mime,
+                        system_prompt=_VISION_SYSTEM_PROMPT,
+                        user_prompt=_VISION_RECHECK_PROMPT,
+                    )
+                    recheck_items = self._parse_vision_line_items(
+                        recheck_data.get("line_items")
+                    )
+                    recheck_total = (
+                        parse_decimal(recheck_data.get("declared_total"))
+                        or declared_total
+                    )
+                    recheck_gap = _arithmetic_gap(recheck_items, recheck_total)
+                    if (
+                        recheck_items
+                        and recheck_gap is not None
+                        and recheck_gap < initial_gap
+                    ):
+                        line_items = recheck_items
+                        declared_total = recheck_total
+                except Exception:
+                    pass
 
             combined_text = "\n".join(
                 part for part in (transcription, notes, provider_name) if part
@@ -833,6 +897,14 @@ class MultimodalIngestor:
             warnings.append(
                 "OpenRouter API key no configurada: extracción visual diferida."
             )
+
+        img_metadata: dict[str, Any] = {
+            "width": width,
+            "height": height,
+            "image_format": img_format,
+        }
+        if peripherals_meta:
+            img_metadata["peripherals"] = peripherals_meta
 
         return IngestedProposal(
             proposal_id=proposal_id,
@@ -854,7 +926,7 @@ class MultimodalIngestor:
             visible_text=visible_text,
             injection_report=report,
             vision_status=vision_status,
-            metadata={"width": width, "height": height, "image_format": img_format},
+            metadata=img_metadata,
             warnings=warnings,
         )
 

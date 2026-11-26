@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -179,6 +180,11 @@ class VaultService:
         """Serializa un objeto JSON de forma determinista y lo cifra."""
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         return self.encrypt_text(serialized, aad=aad)
+
+    def blind_index(self, namespace: str, value: str) -> str:
+        """Calcula un índice ciego determinista HMAC-SHA256 con la clave maestra."""
+        msg = f"{namespace}:{value}".encode("utf-8")
+        return hmac.new(self._key, msg, hashlib.sha256).hexdigest()
 
     def decrypt_json(self, token: str, aad: str | None = None) -> Any:
         """Descifra y deserializa un objeto JSON."""

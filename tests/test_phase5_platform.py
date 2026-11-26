@@ -36,6 +36,12 @@ def test_rbac_four_roles_login_and_enforcement(tmp_path: Path) -> None:
     app = create_app(vault=vault, db_path=db_path)
     client = TestClient(app)
 
+    # Sin token debe bloquearse con 401 (sin bypass anónimo)
+    assert client.post("/api/v1/projects", data={"name": "Anon"}).status_code == 401
+    assert client.post("/api/v1/evaluations/run", data={"project_name": "Anon"}).status_code == 401
+    assert client.post("/api/v1/providers", json={"name": "Anon"}).status_code == 401
+    assert client.get("/api/v1/reports/fake_eval_id").status_code == 401
+
     h_carg = _login(client, "cargador", "Cargador2026!")
     h_eval = _login(client, "evaluador", "Evaluador2026!")
     h_aprob = _login(client, "aprobador", "Aprobador2026!")
@@ -177,7 +183,11 @@ def test_sqlite_persistence_encrypted_fields_and_audit_chain(tmp_path: Path) -> 
     run_res = client1.post(
         "/api/v1/evaluations/run",
         headers=h_eval,
-        data={"project_name": "Persistencia Lab", "location": "Caracas"},
+        data={
+            "project_name": "Persistencia Lab",
+            "location": "Caracas",
+            "enable_live_web": "false",
+        },
         files=[
             (
                 "proposals",
@@ -215,7 +225,7 @@ def test_sqlite_persistence_encrypted_fields_and_audit_chain(tmp_path: Path) -> 
         },
     )
 
-    provs = client1.get("/api/v1/providers").json()["providers"]
+    provs = client1.get("/api/v1/providers", headers=h_eval).json()["providers"]
     prov_id = provs[0]["provider_id"]
     secret_contact = "contacto_secreto@demo.ve"
     client1.patch(
@@ -228,25 +238,34 @@ def test_sqlite_persistence_encrypted_fields_and_audit_chain(tmp_path: Path) -> 
     raw_sqlite = db_path.read_bytes()
     assert secret_note.encode("utf-8") not in raw_sqlite
     assert secret_contact.encode("utf-8") not in raw_sqlite
+    for leaked_term in (
+        b"ReTech",
+        b"Grupo Digital Miranda",
+        b"15120",
+        b"20690",
+        b"J-50445566-0",
+        b'"prompt_injection"',
+    ):
+        assert leaked_term not in raw_sqlite, f"Texto plano detectado en app.db: {leaked_term!r}"
 
     # Simular reinicio del servidor
     app2 = create_app(vault=vault, db_path=db_path)
     client2 = TestClient(app2)
     h_aud = _login(client2, "auditor", "Auditor2026!")
 
-    projects = client2.get("/api/v1/projects").json()["projects"]
+    projects = client2.get("/api/v1/projects", headers=h_aud).json()["projects"]
     assert any(p["project_id"] == proj_id for p in projects)
 
-    reviews = client2.get(f"/api/v1/evaluations/{eval_id}/reviews").json()["reviews"]
+    reviews = client2.get(f"/api/v1/evaluations/{eval_id}/reviews", headers=h_aud).json()["reviews"]
     assert reviews[0]["notes"] == secret_note
 
-    prov_detail = client2.get(f"/api/v1/providers/{prov_id}").json()
+    prov_detail = client2.get(f"/api/v1/providers/{prov_id}", headers=h_aud).json()
     assert prov_detail["contact"] == secret_contact
 
     # Verificar alertas de reincidencia para ReTech Outlet (Prompt Injection)
     retech = next(
         p
-        for p in client2.get("/api/v1/providers").json()["providers"]
+        for p in client2.get("/api/v1/providers", headers=h_aud).json()["providers"]
         if "ReTech" in p["name"]
     )
     assert retech["prompt_injection_incidents"] >= 1
@@ -269,10 +288,16 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
     )
     app = create_app(vault=vault, db_path=tmp_path / "app.db")
     client = TestClient(app)
+    h_eval = _login(client, "evaluador", "Evaluador2026!")
 
     run_res = client.post(
         "/api/v1/evaluations/run",
-        data={"project_name": "Export & RAG", "location": "La Hoyada, Caracas"},
+        headers=h_eval,
+        data={
+            "project_name": "Export & RAG",
+            "location": "La Hoyada, Caracas",
+            "enable_live_web": "false",
+        },
         files=[
             (
                 "proposals",
@@ -301,11 +326,13 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
         ],
     )
     eval_id = run_res.json()["evaluation_id"]
-    with client.stream("GET", f"/api/v1/evaluations/{eval_id}/stream") as stream_resp:
+    with client.stream(
+        "GET", f"/api/v1/evaluations/{eval_id}/stream", headers=h_eval
+    ) as stream_resp:
         "".join(stream_resp.iter_text())
 
     # Excel (.xlsx) con 3 hojas
-    xlsx_res = client.get(f"/api/v1/reports/{eval_id}/xlsx")
+    xlsx_res = client.get(f"/api/v1/reports/{eval_id}/xlsx", headers=h_eval)
     assert xlsx_res.status_code == 200
     wb = openpyxl.load_workbook(io.BytesIO(xlsx_res.content))
     assert wb.sheetnames == [
@@ -316,18 +343,19 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
     assert wb["Tabla Comparativa TCO"].max_row == 4
 
     # CSV
-    csv_res = client.get(f"/api/v1/reports/{eval_id}/csv")
+    csv_res = client.get(f"/api/v1/reports/{eval_id}/csv", headers=h_eval)
     assert csv_res.status_code == 200
     assert "Propuesta_923_Grupo_Digital_Miranda_CA" in csv_res.text
 
     # PDF con firmas
-    pdf_res = client.get(f"/api/v1/reports/{eval_id}/pdf")
+    pdf_res = client.get(f"/api/v1/reports/{eval_id}/pdf", headers=h_eval)
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF-")
 
     # Chat RAG documental anclado
     c1 = client.post(
         f"/api/v1/evaluations/{eval_id}/chat",
+        headers=h_eval,
         json={"question": "¿Por qué se descartó ReTech Outlet?"},
     )
     assert c1.status_code == 200
@@ -336,6 +364,7 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
 
     c2 = client.post(
         f"/api/v1/evaluations/{eval_id}/chat",
+        headers=h_eval,
         json={"question": "¿Qué proveedor ofrece mejor garantía?"},
     )
     assert c2.status_code == 200
@@ -343,6 +372,7 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
 
     c3 = client.post(
         f"/api/v1/evaluations/{eval_id}/chat",
+        headers=h_eval,
         json={"question": "¿Cuál es la capital de Marte?"},
     )
     assert c3.status_code == 200
@@ -352,6 +382,7 @@ def test_committee_exports_xlsx_csv_pdf_and_rag_chat(tmp_path: Path) -> None:
     # Consulta comparativa combinada: garantía + protección eléctrica
     c4 = client.post(
         f"/api/v1/evaluations/{eval_id}/chat",
+        headers=h_eval,
         json={"question": "¿Qué proveedor ofrece mejor garantía y protección eléctrica?"},
     )
     assert c4.status_code == 200

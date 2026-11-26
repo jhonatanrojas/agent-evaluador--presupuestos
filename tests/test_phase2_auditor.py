@@ -361,8 +361,37 @@ async def test_full_10_proposals_filtering_and_ranking(tmp_path: Path) -> None:
     # Válidas estrictamente en los primeros 5 puestos
     assert [r.status for r in ranked[:5]] == ["valid"] * 5
     assert [r.status for r in ranked[5:]] == ["discarded"] * 5
-    # Top 2 técnico indiscutible: Krypton y Grupo Digital Miranda
-    assert set(valid_ids[:2]) == {
-        "Propuesta_602_Krypton_Ingenieria_CA",
-        "Propuesta_923_Grupo_Digital_Miranda_CA",
-    }
+    # Top 2 técnico indiscutible: Krypton #1 y Grupo Digital Miranda #2
+    assert valid_ids[0] == "Propuesta_602_Krypton_Ingenieria_CA"
+    assert valid_ids[1] == "Propuesta_923_Grupo_Digital_Miranda_CA"
+
+
+def test_scope_tolerates_ocr_mouse_variants_but_rejects_missing_peripherals() -> None:
+    auditor = DeterministicAuditor()
+    with_ocr_variant = _make_valid_proposal(
+        "P_OCRMouse",
+        "Krypton OCR C.A.",
+        "Intel Core i7-13700F, 32GB DDR5, RTX 4070",
+        Decimal("1980.00"),
+        "Intel Core i7-14700K, 64GB DDR5, RTX 4070 Super",
+        Decimal("2490.00"),
+        "LG UltraGear 27 QHD IPS | Keychron C3 Pro Mecánico + Logitech G505 / M50 Ergonomic | UPS CyberPower 1500VA Onda Pura",
+    )
+    res_ok = auditor.check_scope(with_ocr_variant)
+    assert res_ok.passed is True
+    assert res_ok.has_mice is True
+    assert res_ok.has_keyboards is True
+
+    without_mouse_kb = _make_valid_proposal(
+        "P_NoPeriphs",
+        "Sin Periféricos C.A.",
+        "Core i5-14400F, 32GB DDR5, RTX 4060",
+        Decimal("1340.00"),
+        "Core i7-14700F, 32GB DDR5, RTX 4060",
+        Decimal("1680.00"),
+        "Monitor MSI 24 IPS | UPS Forza 1000VA",
+    )
+    res_fail = auditor.check_scope(without_mouse_kb)
+    assert res_fail.passed is False
+    assert res_fail.has_keyboards is False
+    assert res_fail.has_mice is False

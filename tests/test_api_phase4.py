@@ -31,6 +31,15 @@ def _parse_sse_events(raw_text: str) -> list[tuple[str, dict]]:
     return events
 
 
+def _auth_headers(client: TestClient, username: str = "evaluador", password: str = "Evaluador2026!") -> dict[str, str]:
+    res = client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+    assert res.status_code == 200, res.text
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
 def test_health_and_security_headers(tmp_path: Path) -> None:
     vault = VaultService(
         master_key=VaultService.generate_master_key_hex(),
@@ -53,6 +62,17 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     )
     app = create_app(vault=vault)
     client = TestClient(app)
+
+    # Sin autenticación no se puede ejecutar evaluación
+    assert (
+        client.post(
+            "/api/v1/evaluations/run",
+            data={"project_name": "Sin Auth"},
+        ).status_code
+        == 401
+    )
+
+    headers = _auth_headers(client, "evaluador", "Evaluador2026!")
 
     selected = [
         "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
@@ -77,11 +97,13 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
 
     run_res = client.post(
         "/api/v1/evaluations/run",
+        headers=headers,
         data={
             "project_name": "Dotación Lab Bicentenario",
             "location": "La Hoyada, Caracas",
             "reference_budget_usd": "22000",
             "bcv_rate_usd_ves": "50.00",
+            "enable_live_web": "false",
         },
         files=files_payload,
     )
@@ -89,7 +111,7 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     eval_id = run_res.json()["evaluation_id"]
 
     # Consumir stream SSE hasta evento complete
-    with client.stream("GET", f"/api/v1/evaluations/{eval_id}/stream") as stream_resp:
+    with client.stream("GET", f"/api/v1/evaluations/{eval_id}/stream", headers=headers) as stream_resp:
         assert stream_resp.status_code == 200
         raw_sse = "".join(stream_resp.iter_text())
 
@@ -103,7 +125,7 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     )
 
     # Consultar reporte JSON completo
-    rep_res = client.get(f"/api/v1/reports/{eval_id}")
+    rep_res = client.get(f"/api/v1/reports/{eval_id}", headers=headers)
     assert rep_res.status_code == 200
     report = rep_res.json()
     assert report["summary"]["total"] == 4
@@ -121,15 +143,15 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     }
 
     # Exportaciones Markdown y PDF
-    md_res = client.get(f"/api/v1/reports/{eval_id}/markdown")
+    md_res = client.get(f"/api/v1/reports/{eval_id}/markdown", headers=headers)
     assert md_res.status_code == 200
     assert "# Informe de Factibilidad Financiera" in md_res.text
 
-    pdf_res = client.get(f"/api/v1/reports/{eval_id}/pdf")
+    pdf_res = client.get(f"/api/v1/reports/{eval_id}/pdf", headers=headers)
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF-")
 
-    salida_res = client.get(f"/api/v1/reports/{eval_id}/salida.json")
+    salida_res = client.get(f"/api/v1/reports/{eval_id}/salida.json", headers=headers)
     assert salida_res.status_code == 200
     salida_data = salida_res.json()
     assert salida_data["reto"] == "propuesta_servicios"
@@ -155,19 +177,31 @@ def test_projects_crud_and_upload_validation(tmp_path: Path) -> None:
     app = create_app(vault=vault)
     client = TestClient(app)
 
+    assert (
+        client.post(
+            "/api/v1/projects",
+            data={"name": "Sin Auth", "location": "Caracas"},
+        ).status_code
+        == 401
+    )
+
+    headers = _auth_headers(client, "cargador", "Cargador2026!")
+
     create_res = client.post(
         "/api/v1/projects",
+        headers=headers,
         data={"name": "Proyecto Prueba", "location": "Caracas"},
     )
     assert create_res.status_code == 201
     project_id = create_res.json()["project_id"]
 
-    list_res = client.get("/api/v1/projects")
+    list_res = client.get("/api/v1/projects", headers=headers)
     assert list_res.status_code == 200
     assert any(p["project_id"] == project_id for p in list_res.json()["projects"])
 
     bad_upload = client.post(
         f"/api/v1/projects/{project_id}/proposals",
+        headers=headers,
         files=[("files", ("malware.exe", b"MZ...", "application/octet-stream"))],
     )
     assert bad_upload.status_code == 400

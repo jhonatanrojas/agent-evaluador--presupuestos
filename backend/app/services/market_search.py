@@ -21,13 +21,16 @@ _PRICE_RE = re.compile(
     r"\$\s*([1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,2})?|[1-9]\d{2,3}(?:\.\d{1,2})?)"
 )
 _RESULT_LINK_RE = re.compile(
-    r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    r'<a[^>]*class="(?:result__a|result-link)"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
     re.I | re.S,
 )
 _SNIPPET_RE = re.compile(
-    r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>|<div[^>]*class="result__snippet"[^>]*>(.*?)</div>',
+    r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>|'
+    r'<div[^>]*class="result__snippet"[^>]*>(.*?)</div>|'
+    r'<td[^>]*class="result-snippet"[^>]*>(.*?)</td>',
     re.I | re.S,
 )
+_LITE_SEARCH_URL = "https://lite.duckduckgo.com/lite/"
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -159,23 +162,37 @@ class MarketPriceResearcher:
         if not self.enable_live_web and self._transport is None:
             return None, []
 
-        url = f"{self.search_url}?q={quote_plus(query)}"
         headers = {
-            "User-Agent": "Mozilla/5.0 (compatible; PropuestaServiciosAuditor/1.0)"
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
         }
+        endpoints = [f"{self.search_url}?q={quote_plus(query)}"]
+        if self._transport is None:
+            endpoints.append(f"{_LITE_SEARCH_URL}?q={quote_plus(query)}")
+
+        body = ""
         async with self._semaphore:
-            try:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout_seconds,
-                    transport=self._transport,
-                    follow_redirects=True,
-                ) as client:
-                    resp = await client.get(url, headers=headers)
-                    if resp.status_code != 200:
-                        return None, []
-                    body = resp.text
-            except (httpx.TimeoutException, httpx.TransportError):
-                return None, []
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+                follow_redirects=True,
+            ) as client:
+                for idx, url in enumerate(endpoints):
+                    try:
+                        resp = await client.get(url, headers=headers)
+                        if resp.status_code == 200 and _RESULT_LINK_RE.search(resp.text):
+                            body = resp.text
+                            break
+                        if idx == 0 and self._transport is None:
+                            await asyncio.sleep(0.25)
+                    except (httpx.TimeoutException, httpx.TransportError):
+                        continue
+
+        if not body:
+            return None, []
 
         links = _RESULT_LINK_RE.findall(body)
         snippets = _SNIPPET_RE.findall(body)
@@ -186,7 +203,7 @@ class MarketPriceResearcher:
             title = _strip_html(raw_title)
             snip = ""
             if idx < len(snippets):
-                snip = _strip_html(snippets[idx][0] or snippets[idx][1])
+                snip = _strip_html(snippets[idx][0] or snippets[idx][1] or snippets[idx][2])
             sources.append({"title": title[:120], "url": href})
             for m in _PRICE_RE.findall(f"{title} {snip}"):
                 val = float(m.replace(",", ""))

@@ -4,8 +4,8 @@ import {
   fetchBcvRate,
   fetchReport,
   getMe,
+  logoutUser,
   runEvaluationFormData,
-  setStoredToken,
   subscribeEvaluationStream,
 } from './api';
 import { HeaderBar } from './components/HeaderBar';
@@ -94,8 +94,8 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const handleLogout = () => {
-    setStoredToken('');
+  const handleLogout = async () => {
+    await logoutUser();
     setCurrentUser(null);
   };
 
@@ -125,6 +125,11 @@ export default function App() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!currentUser) {
+      setError('Inicia sesión como Evaluador o Comité Aprobador para ejecutar la evaluación.');
+      setLoginOpen(true);
+      return;
+    }
     setError('');
     setReport(null);
     setTraceEvents([]);
@@ -250,6 +255,7 @@ export default function App() {
           <ProjectsPanel
             currentUser={currentUser}
             onOpenEvaluation={handleOpenEvaluation}
+            onOpenLogin={() => setLoginOpen(true)}
           />
         )}
 

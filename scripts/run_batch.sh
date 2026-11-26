@@ -9,7 +9,8 @@ OUT_FILE="${2:-salida.json}"
 
 PYTHONPATH="$ROOT_DIR/backend" "$ROOT_DIR/.venv/bin/python" -m app.cli.run_batch \
   --lote "$LOTE_DIR" \
-  --output "$OUT_FILE"
+  --output "$OUT_FILE" \
+  --live-web
 
 PYTHONPATH="$ROOT_DIR/backend" "$ROOT_DIR/.venv/bin/python" -m app.cli.run_batch \
   --validate-only "$OUT_FILE"

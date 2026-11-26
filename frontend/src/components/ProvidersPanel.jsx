@@ -54,11 +54,22 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onOpenLogin }) {
   const [editForm, setEditForm] = useState({ name: '', rif: '', city: '', contact: '' });
   const [editStatus, setEditStatus] = useState('');
 
+  const [loadError, setLoadError] = useState('');
+
   const load = async () => {
+    if (!currentUser) {
+      setProviders([]);
+      setLoadError('');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setLoadError('');
     try {
       const data = await listProviders();
       setProviders(data.providers || []);
+    } catch (err) {
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
@@ -66,7 +77,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onOpenLogin }) {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [currentUser]);
 
   const filteredProviders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -224,7 +235,26 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onOpenLogin }) {
       </div>
 
       {/* Lista de tarjetas */}
-      {loading ? (
+      {!currentUser ? (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 p-6 text-center space-y-3">
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+            Inicia sesión con tu perfil institucional RBAC para acceder al directorio cifrado de proveedores.
+          </p>
+          {onOpenLogin && (
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+            >
+              Iniciar Sesión RBAC
+            </button>
+          )}
+        </div>
+      ) : loadError ? (
+        <div className="text-xs text-rose-900 font-semibold dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 rounded-xl px-3.5 py-2.5">
+          {loadError}
+        </div>
+      ) : loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">Cargando directorio...</p>
       ) : filteredProviders.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400">

@@ -61,14 +61,12 @@ class ProjectRow(Base):
     __tablename__ = "projects"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    name: Mapped[str] = mapped_column(String(255))
-    location: Mapped[str] = mapped_column(String(255))
-    reference_budget_usd: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    name: Mapped[str] = mapped_column(Text)
+    location: Mapped[str] = mapped_column(Text)
+    reference_budget_usd: Mapped[str | None] = mapped_column(Text, nullable=True)
     bcv_rate_usd_ves: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(64), default="En recepción")
-    adjudicated_proposal_id: Mapped[str | None] = mapped_column(
-        String(255), nullable=True
-    )
+    adjudicated_proposal_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     requirement_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(64), default="system")
     created_at: Mapped[str] = mapped_column(String(40))
@@ -80,7 +78,7 @@ class ProjectUploadRow(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     project_id: Mapped[str] = mapped_column(String(64), index=True)
-    filename: Mapped[str] = mapped_column(String(255))
+    filename: Mapped[str] = mapped_column(Text)
     vault_blob_path: Mapped[str] = mapped_column(String(512))
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
@@ -94,9 +92,7 @@ class EvaluationRow(Base):
     project_id: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32))
     report_vault_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    recommended_proposal_id: Mapped[str | None] = mapped_column(
-        String(255), nullable=True
-    )
+    recommended_proposal_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     valid_count: Mapped[int] = mapped_column(Integer, default=0)
     discarded_count: Mapped[int] = mapped_column(Integer, default=0)
     bcv_rate_usd_ves: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -110,8 +106,8 @@ class HumanReviewRow(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     evaluation_id: Mapped[str] = mapped_column(String(64), index=True)
     project_id: Mapped[str] = mapped_column(String(64), index=True)
-    proposal_id: Mapped[str] = mapped_column(String(255))
-    decision: Mapped[str] = mapped_column(String(64))
+    proposal_id: Mapped[str] = mapped_column(Text)
+    decision: Mapped[str] = mapped_column(Text)
     notes_enc: Mapped[str] = mapped_column(Text)
     reviewer_username: Mapped[str] = mapped_column(String(64))
     reviewer_role: Mapped[str] = mapped_column(String(32))
@@ -123,9 +119,9 @@ class ProviderRow(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     canonical_key: Mapped[str] = mapped_column(String(160), unique=True, index=True)
-    name: Mapped[str] = mapped_column(String(255))
-    rif: Mapped[str] = mapped_column(String(64), default="")
-    city: Mapped[str] = mapped_column(String(128), default="")
+    name: Mapped[str] = mapped_column(Text)
+    rif: Mapped[str] = mapped_column(Text, default="")
+    city: Mapped[str] = mapped_column(Text, default="")
     contact_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     total_participations: Mapped[int] = mapped_column(Integer, default=0)
     valid_participations: Mapped[int] = mapped_column(Integer, default=0)
@@ -144,10 +140,10 @@ class ProviderHistoryRow(Base):
     provider_id: Mapped[str] = mapped_column(String(64), index=True)
     project_id: Mapped[str] = mapped_column(String(64), index=True)
     evaluation_id: Mapped[str] = mapped_column(String(64), index=True)
-    proposal_id: Mapped[str] = mapped_column(String(255))
-    status: Mapped[str] = mapped_column(String(32))
-    tco_usd: Mapped[str] = mapped_column(String(64))
-    discard_codes_json: Mapped[str] = mapped_column(Text, default="[]")
+    proposal_id: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    tco_usd: Mapped[str] = mapped_column(Text)
+    discard_codes_json: Mapped[str] = mapped_column(Text, default="")
     recorded_at: Mapped[str] = mapped_column(String(40))
 
 
@@ -259,6 +255,17 @@ class PlatformDatabase:
     def session(self) -> Session:
         return self._session_factory()
 
+    def _enc_str(self, value: str | None, aad: str) -> str:
+        return self.vault.encrypt_text(_clean_field(value), aad=aad)
+
+    def _dec_str(self, token: str | None, aad: str) -> str:
+        if not token:
+            return ""
+        try:
+            return _clean_field(self.vault.decrypt_text(token, aad=aad))
+        except VaultError:
+            return ""
+
     # --- Usuarios ---
     def get_user_by_username(self, username: str) -> UserRow | None:
         with self.session() as s:
@@ -305,9 +312,13 @@ class PlatformDatabase:
         with self.session() as s:
             row = ProjectRow(
                 id=project_id,
-                name=name,
-                location=location,
-                reference_budget_usd=reference_budget_usd,
+                name=self._enc_str(name, aad=f"proj:{project_id}:name"),
+                location=self._enc_str(location, aad=f"proj:{project_id}:location"),
+                reference_budget_usd=(
+                    self._enc_str(reference_budget_usd, aad=f"proj:{project_id}:budget")
+                    if reference_budget_usd is not None
+                    else None
+                ),
                 bcv_rate_usd_ves=bcv_rate_usd_ves,
                 status=status,
                 requirement_enc=req_enc,
@@ -333,7 +344,9 @@ class PlatformDatabase:
             if bcv_rate_usd_ves is not None:
                 row.bcv_rate_usd_ves = bcv_rate_usd_ves
             if adjudicated_proposal_id is not None:
-                row.adjudicated_proposal_id = adjudicated_proposal_id
+                row.adjudicated_proposal_id = self._enc_str(
+                    adjudicated_proposal_id, aad=f"proj:{project_id}:adj"
+                )
             row.updated_at = now_caracas_iso()
             s.commit()
 
@@ -345,11 +358,12 @@ class PlatformDatabase:
         sha256: str,
         size_bytes: int,
     ) -> None:
+        upload_id = uuid.uuid4().hex[:12]
         with self.session() as s:
             row = ProjectUploadRow(
-                id=uuid.uuid4().hex[:12],
+                id=upload_id,
                 project_id=project_id,
-                filename=filename,
+                filename=self._enc_str(filename, aad=f"upload:{upload_id}:filename"),
                 vault_blob_path=vault_blob_path,
                 sha256=sha256,
                 size_bytes=size_bytes,
@@ -380,18 +394,26 @@ class PlatformDatabase:
                 out.append(
                     {
                         "project_id": p.id,
-                        "name": p.name,
-                        "location": p.location,
-                        "reference_budget_usd": p.reference_budget_usd,
+                        "name": self._dec_str(p.name, aad=f"proj:{p.id}:name") or "Proyecto",
+                        "location": self._dec_str(p.location, aad=f"proj:{p.id}:location") or "Caracas",
+                        "reference_budget_usd": (
+                            self._dec_str(p.reference_budget_usd, aad=f"proj:{p.id}:budget") or None
+                            if p.reference_budget_usd
+                            else None
+                        ),
                         "bcv_rate_usd_ves": p.bcv_rate_usd_ves,
                         "status": p.status,
-                        "adjudicated_proposal_id": p.adjudicated_proposal_id,
+                        "adjudicated_proposal_id": (
+                            self._dec_str(p.adjudicated_proposal_id, aad=f"proj:{p.id}:adj") or None
+                            if p.adjudicated_proposal_id
+                            else None
+                        ),
                         "created_by": p.created_by,
                         "created_at": p.created_at,
                         "requirement": req,
                         "uploads": [
                             {
-                                "filename": u.filename,
+                                "filename": self._dec_str(u.filename, aad=f"upload:{u.id}:filename") or "archivo.bin",
                                 "vault_blob_path": u.vault_blob_path,
                                 "sha256": u.sha256,
                                 "size_bytes": u.size_bytes,
@@ -448,7 +470,11 @@ class PlatformDatabase:
                 return
             row.status = status
             row.report_vault_path = report_vault_path
-            row.recommended_proposal_id = recommended_proposal_id
+            row.recommended_proposal_id = (
+                self._enc_str(recommended_proposal_id, aad=f"eval:{evaluation_id}:rec")
+                if recommended_proposal_id
+                else None
+            )
             row.valid_count = valid_count
             row.discarded_count = discarded_count
             row.bcv_rate_usd_ves = bcv_rate_usd_ves
@@ -468,14 +494,16 @@ class PlatformDatabase:
     ) -> dict[str, Any]:
         review_id = uuid.uuid4().hex[:12]
         created_at = now_caracas_iso()
+        proposal_enc = self._enc_str(proposal_id, aad=f"rev:{review_id}:prop")
+        decision_enc = self._enc_str(decision, aad=f"rev:{review_id}:dec")
         notes_enc = self.vault.encrypt_text(notes or "", aad=f"rev:{review_id}")
         with self.session() as s:
             row = HumanReviewRow(
                 id=review_id,
                 evaluation_id=evaluation_id,
                 project_id=project_id,
-                proposal_id=proposal_id,
-                decision=decision,
+                proposal_id=proposal_enc,
+                decision=decision_enc,
                 notes_enc=notes_enc,
                 reviewer_username=reviewer_username,
                 reviewer_role=reviewer_role,
@@ -513,8 +541,8 @@ class PlatformDatabase:
                         "review_id": r.id,
                         "evaluation_id": r.evaluation_id,
                         "project_id": r.project_id,
-                        "proposal_id": r.proposal_id,
-                        "decision": r.decision,
+                        "proposal_id": self._dec_str(r.proposal_id, aad=f"rev:{r.id}:prop"),
+                        "decision": self._dec_str(r.decision, aad=f"rev:{r.id}:dec"),
                         "notes": notes,
                         "reviewer_username": r.reviewer_username,
                         "reviewer_role": r.reviewer_role,
@@ -541,7 +569,9 @@ class PlatformDatabase:
         clean_rif = _clean_field(rif)
         clean_city = _clean_field(city)
         clean_contact = _clean_field(contact)
-        canonical = _normalize_provider_key(clean_rif, clean_name)
+        canonical = self.vault.blind_index(
+            "provider_key", _normalize_provider_key(clean_rif, clean_name)
+        )
         now_ts = now_caracas_iso()
 
         with self.session() as s:
@@ -558,21 +588,24 @@ class PlatformDatabase:
                 prov = ProviderRow(
                     id=prov_id,
                     canonical_key=canonical,
-                    name=clean_name,
-                    rif=clean_rif,
-                    city=clean_city,
+                    name=self._enc_str(clean_name, aad=f"prov:{prov_id}:name"),
+                    rif=self._enc_str(clean_rif, aad=f"prov:{prov_id}:rif"),
+                    city=self._enc_str(clean_city, aad=f"prov:{prov_id}:city"),
                     contact_enc=contact_enc,
                     last_seen_at=now_ts,
                 )
                 s.add(prov)
                 s.flush()
             else:
-                if clean_name and len(clean_name) > len(prov.name):
-                    prov.name = clean_name
-                if clean_rif and not _clean_field(prov.rif):
-                    prov.rif = clean_rif
-                if clean_city and not _clean_field(prov.city):
-                    prov.city = clean_city
+                cur_name = self._dec_str(prov.name, aad=f"prov:{prov.id}:name")
+                cur_rif = self._dec_str(prov.rif, aad=f"prov:{prov.id}:rif")
+                cur_city = self._dec_str(prov.city, aad=f"prov:{prov.id}:city")
+                if clean_name and len(clean_name) > len(cur_name):
+                    prov.name = self._enc_str(clean_name, aad=f"prov:{prov.id}:name")
+                if clean_rif and not cur_rif:
+                    prov.rif = self._enc_str(clean_rif, aad=f"prov:{prov.id}:rif")
+                if clean_city and not cur_city:
+                    prov.city = self._enc_str(clean_city, aad=f"prov:{prov.id}:city")
                 if clean_contact and not prov.contact_enc:
                     prov.contact_enc = self.vault.encrypt_text(
                         clean_contact, aad=f"prov:{prov.id}"
@@ -580,13 +613,16 @@ class PlatformDatabase:
                 prov.last_seen_at = now_ts
 
             # Evitar duplicar historial si ya se registró misma evaluation_id + proposal_id
-            existing_hist = s.scalar(
+            eval_histories = s.scalars(
                 select(ProviderHistoryRow).where(
-                    ProviderHistoryRow.evaluation_id == evaluation_id,
-                    ProviderHistoryRow.proposal_id == proposal_id,
+                    ProviderHistoryRow.evaluation_id == evaluation_id
                 )
+            ).all()
+            already_recorded = any(
+                self._dec_str(h.proposal_id, aad=f"phist:{h.id}:prop") == proposal_id
+                for h in eval_histories
             )
-            if existing_hist is None:
+            if not already_recorded:
                 prov.total_participations += 1
                 if status == "valid":
                     prov.valid_participations += 1
@@ -606,16 +642,19 @@ class PlatformDatabase:
                     }:
                         prov.other_discard_incidents += 1
 
+                hist_id = uuid.uuid4().hex[:12]
                 s.add(
                     ProviderHistoryRow(
-                        id=uuid.uuid4().hex[:12],
+                        id=hist_id,
                         provider_id=prov.id,
                         project_id=project_id,
                         evaluation_id=evaluation_id,
-                        proposal_id=proposal_id,
-                        status=status,
-                        tco_usd=tco_usd,
-                        discard_codes_json=json.dumps(discard_codes),
+                        proposal_id=self._enc_str(proposal_id, aad=f"phist:{hist_id}:prop"),
+                        status=self._enc_str(status, aad=f"phist:{hist_id}:status"),
+                        tco_usd=self._enc_str(tco_usd, aad=f"phist:{hist_id}:tco"),
+                        discard_codes_json=self._enc_str(
+                            json.dumps(discard_codes), aad=f"phist:{hist_id}:codes"
+                        ),
                         recorded_at=now_ts,
                     )
                 )
@@ -635,9 +674,9 @@ class PlatformDatabase:
                 contact = ""
         return {
             "provider_id": prov.id,
-            "name": _clean_field(prov.name) or "Proveedor sin nombre",
-            "rif": _clean_field(prov.rif),
-            "city": _clean_field(prov.city),
+            "name": self._dec_str(prov.name, aad=f"prov:{prov.id}:name") or "Proveedor sin nombre",
+            "rif": self._dec_str(prov.rif, aad=f"prov:{prov.id}:rif"),
+            "city": self._dec_str(prov.city, aad=f"prov:{prov.id}:city"),
             "contact": contact,
             "total_participations": prov.total_participations,
             "valid_participations": prov.valid_participations,
@@ -673,21 +712,28 @@ class PlatformDatabase:
                 for p in s.scalars(
                     select(ProjectRow).where(ProjectRow.id.in_(proj_ids))
                 ).all():
-                    proj_names[p.id] = p.name
+                    proj_names[p.id] = self._dec_str(p.name, aad=f"proj:{p.id}:name") or p.id
             data = self._serialize_provider(prov)
-            data["history"] = [
-                {
-                    "project_id": h.project_id,
-                    "project_name": proj_names.get(h.project_id, h.project_id),
-                    "evaluation_id": h.evaluation_id,
-                    "proposal_id": h.proposal_id,
-                    "status": h.status,
-                    "tco_usd": float(h.tco_usd),
-                    "discard_codes": json.loads(h.discard_codes_json),
-                    "recorded_at": h.recorded_at,
-                }
-                for h in history
-            ]
+            data["history"] = []
+            for h in history:
+                raw_codes = self._dec_str(h.discard_codes_json, aad=f"phist:{h.id}:codes")
+                try:
+                    parsed_codes = json.loads(raw_codes) if raw_codes else []
+                except json.JSONDecodeError:
+                    parsed_codes = []
+                tco_txt = self._dec_str(h.tco_usd, aad=f"phist:{h.id}:tco") or "0"
+                data["history"].append(
+                    {
+                        "project_id": h.project_id,
+                        "project_name": proj_names.get(h.project_id, h.project_id),
+                        "evaluation_id": h.evaluation_id,
+                        "proposal_id": self._dec_str(h.proposal_id, aad=f"phist:{h.id}:prop"),
+                        "status": self._dec_str(h.status, aad=f"phist:{h.id}:status"),
+                        "tco_usd": float(tco_txt),
+                        "discard_codes": parsed_codes,
+                        "recorded_at": h.recorded_at,
+                    }
+                )
             return data
 
     def create_provider(
@@ -702,7 +748,9 @@ class PlatformDatabase:
         clean_rif = _clean_field(rif)
         clean_city = _clean_field(city)
         clean_contact = _clean_field(contact)
-        canonical = _normalize_provider_key(clean_rif, clean_name)
+        canonical = self.vault.blind_index(
+            "provider_key", _normalize_provider_key(clean_rif, clean_name)
+        )
         now_ts = now_caracas_iso()
 
         with self.session() as s:
@@ -719,20 +767,20 @@ class PlatformDatabase:
                 prov = ProviderRow(
                     id=prov_id,
                     canonical_key=canonical,
-                    name=clean_name,
-                    rif=clean_rif,
-                    city=clean_city,
+                    name=self._enc_str(clean_name, aad=f"prov:{prov_id}:name"),
+                    rif=self._enc_str(clean_rif, aad=f"prov:{prov_id}:rif"),
+                    city=self._enc_str(clean_city, aad=f"prov:{prov_id}:city"),
                     contact_enc=contact_enc,
                     last_seen_at=now_ts,
                 )
                 s.add(prov)
             else:
                 if clean_name:
-                    prov.name = clean_name
+                    prov.name = self._enc_str(clean_name, aad=f"prov:{prov.id}:name")
                 if clean_rif:
-                    prov.rif = clean_rif
+                    prov.rif = self._enc_str(clean_rif, aad=f"prov:{prov.id}:rif")
                 if clean_city:
-                    prov.city = clean_city
+                    prov.city = self._enc_str(clean_city, aad=f"prov:{prov.id}:city")
                 if clean_contact:
                     prov.contact_enc = self.vault.encrypt_text(
                         clean_contact, aad=f"prov:{prov.id}"
@@ -755,11 +803,11 @@ class PlatformDatabase:
             if prov is None:
                 return None
             if name is not None and _clean_field(name):
-                prov.name = _clean_field(name)
+                prov.name = self._enc_str(_clean_field(name), aad=f"prov:{prov.id}:name")
             if rif is not None:
-                prov.rif = _clean_field(rif)
+                prov.rif = self._enc_str(_clean_field(rif), aad=f"prov:{prov.id}:rif")
             if city is not None:
-                prov.city = _clean_field(city)
+                prov.city = self._enc_str(_clean_field(city), aad=f"prov:{prov.id}:city")
             if contact is not None:
                 clean_contact = _clean_field(contact)
                 prov.contact_enc = (

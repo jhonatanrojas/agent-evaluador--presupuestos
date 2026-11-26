@@ -16,6 +16,7 @@ from app.db.database import PlatformDatabase
 
 ROLES = ("cargador", "evaluador", "aprobador", "auditor")
 JWT_ALGORITHM = "HS256"
+AUTH_COOKIE_NAME = "ps_access_token"
 
 ROLE_LABELS = {
     "cargador": "Cargador de Documentos",
@@ -143,26 +144,25 @@ def authenticate_user(
 def resolve_request_user(
     request: Request,
     required_roles: Iterable[str] | None = None,
-    require_auth: bool = False,
+    require_auth: bool = True,
 ) -> AuthenticatedUser:
-    """Extrae el usuario del header Authorization Bearer y valida permisos RBAC."""
+    """Extrae el usuario del header Authorization Bearer o cookie HttpOnly y valida permisos RBAC."""
     auth_header = request.headers.get("Authorization", "").strip()
+    cookie_token = (request.cookies.get(AUTH_COOKIE_NAME) or "").strip()
     secret = request.app.state.jwt_secret
 
+    token = ""
     if auth_header.lower().startswith("bearer "):
         token = auth_header.split(" ", 1)[1].strip()
+    elif cookie_token:
+        token = cookie_token
+
+    if token:
         user = decode_access_token(token, secret)
-    elif require_auth:
+    else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Autenticación requerida (Bearer JWT).",
-        )
-    else:
-        user = AuthenticatedUser(
-            username="system_demo",
-            full_name="Sesión Directa",
-            role="aprobador",
-            authenticated=False,
         )
 
     if required_roles is not None:

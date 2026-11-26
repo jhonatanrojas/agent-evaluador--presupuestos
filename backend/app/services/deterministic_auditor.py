@@ -224,16 +224,42 @@ class DeterministicAuditor:
                     teacher_count = int(m.group(1))
                     break
 
+        periph = (
+            proposal.metadata.get("peripherals")
+            if isinstance(proposal.metadata, dict)
+            and isinstance(proposal.metadata.get("peripherals"), dict)
+            else {}
+        )
+        periph_summary = str(periph.get("summary") or "").lower()
+        scope_text = f"{low}\n{periph_summary}"
+
         has_monitors = bool(
-            re.search(r"\bmonitor(?:es)?\b|\bdisplay\b|\bips\b|\bfhd\b|\bqhd\b|24\"|23\.8\"|27\"", low)
+            periph.get("has_monitor")
+            or re.search(
+                r"\bmonitor(?:es)?\b|\bdisplay\b|\bips\b|\bfhd\b|\bqhd\b|24\"|23\.8\"|27\"",
+                scope_text,
+            )
         )
         has_keyboards = bool(
-            re.search(r"\bteclado\b|\bkeyboard\b|\bk120\b|\bk845\b|\bkeychron\b|\bk509\b", low)
+            periph.get("has_keyboard")
+            or re.search(
+                r"\bteclado\b|\bkeyboard\b|\bkeychron\b|\bk\d{3}\b|mec[áa]nico|retroiluminado|combo\s+(?:teclado|perif)",
+                scope_text,
+            )
         )
         has_mice = bool(
-            re.search(r"\brat[oó]n\b|\bmouse\b|\bm100\b|\bg203\b|\bg305\b|\bm650\b|\bm601\b", low)
+            periph.get("has_mouse")
+            or re.search(
+                r"\brat[oó]n\b|\bmouse\b|\bergonomic\b|\bcentrophorus\b|"
+                r"logitech\s+[gm]\d{2,3}\b|redragon[^|\n]{0,30}\bm\d{2,3}\b|"
+                r"\b(?:m100|g203|g305|m650|m601|b100|ms116)\b",
+                scope_text,
+            )
         )
-        has_protection = _classify_protection(full_text) != "unknown"
+        has_protection = bool(
+            periph.get("has_electrical_protection")
+            or _classify_protection(full_text) != "unknown"
+        )
         has_installation = not bool(
             re.search(r"no\s+incluye\s+instalaci[oó]n|sin\s+instalaci[oó]n", low)
         ) and bool(re.search(r"instalaci[oó]n|\binst\b|puesta\s+en\s+marcha", low))

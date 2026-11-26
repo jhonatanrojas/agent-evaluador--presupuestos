@@ -279,6 +279,7 @@ class BatchRunner:
         self.market_researcher = MarketPriceResearcher(
             vault=vault,
             enable_live_web=enable_live_web,
+            timeout_seconds=4.5,
             max_concurrency=self.max_concurrency,
         )
         self.financial_normalizer = FinancialNormalizer()
