@@ -24,6 +24,12 @@ export async function checkHealth() {
   return res.json();
 }
 
+export async function fetchBcvRate() {
+  const res = await fetch(`${API_BASE}/finance/bcv-rate`);
+  if (!res.ok) throw new Error('No se pudo obtener tasa BCV');
+  return res.json();
+}
+
 export async function loginUser(username, password) {
   const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',

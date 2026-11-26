@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal, ROUND_HALF_UP
+import time
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any
+
+import httpx
 
 from app.config import Settings, get_settings
 from app.models.audit import FinancialBreakdown
@@ -11,6 +15,60 @@ from app.models.proposal import IngestedProposal
 
 DEFAULT_BCV_RATE_USD_VES = Decimal("50.00")
 _TWO_DEC = Decimal("0.01")
+_BCV_CACHE: dict[str, Any] = {"ts": 0.0, "payload": None}
+_BCV_TTL_SECONDS = 1800.0
+_BCV_API_URL = "https://ve.dolarapi.com/v1/dolares/oficial"
+
+
+async def fetch_live_bcv_rate(
+    settings: Settings | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """Consulta la tasa oficial BCV vigente vía HTTPS con caché y fallback seguro."""
+    now_ts = time.time()
+    cached = _BCV_CACHE.get("payload")
+    if (
+        transport is None
+        and cached is not None
+        and (now_ts - float(_BCV_CACHE.get("ts", 0.0))) < _BCV_TTL_SECONDS
+    ):
+        return cached
+
+    cfg = settings or get_settings()
+    fallback_rate = (
+        Decimal(str(cfg.bcv_rate_usd_ves))
+        if cfg.bcv_rate_usd_ves > 0
+        else DEFAULT_BCV_RATE_USD_VES
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=4.0, transport=transport) as client:
+            resp = await client.get(_BCV_API_URL)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_val = data.get("promedio")
+                if raw_val is not None:
+                    rate_dec = Decimal(str(raw_val)).quantize(
+                        _TWO_DEC, rounding=ROUND_HALF_UP
+                    )
+                    if rate_dec > Decimal("0"):
+                        payload = {
+                            "rate": float(rate_dec),
+                            "source": "bcv_live",
+                            "updated_at": str(data.get("fechaActualizacion") or ""),
+                        }
+                        if transport is None:
+                            _BCV_CACHE["ts"] = now_ts
+                            _BCV_CACHE["payload"] = payload
+                        return payload
+    except (httpx.HTTPError, ValueError, InvalidOperation):
+        pass
+
+    return {
+        "rate": float(_q2(fallback_rate)),
+        "source": "config_fallback",
+        "updated_at": "",
+    }
 
 _SHIPPING_PCT_RE = re.compile(
     r"(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,60}?recargo\s+(?:del\s+)?(\d{1,3}(?:\.\d+)?)\s*%",

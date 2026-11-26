@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   checkHealth,
+  fetchBcvRate,
   fetchReport,
   getMe,
   runEvaluationFormData,
@@ -37,9 +38,11 @@ export default function App() {
   const [location, setLocation] = useState('La Hoyada, Caracas');
   const [budget, setBudget] = useState('');
   const [bcvRate, setBcvRate] = useState('50.00');
+  const [bcvSource, setBcvSource] = useState('');
+  const [bcvLoading, setBcvLoading] = useState(false);
   const [projectFile, setProjectFile] = useState(null);
   const [proposalFiles, setProposalFiles] = useState([]);
-  const [enableLiveWeb, setEnableLiveWeb] = useState(false);
+  const [enableLiveWeb, setEnableLiveWeb] = useState(true);
 
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState('');
@@ -58,6 +61,21 @@ export default function App() {
     }
   }, [theme]);
 
+  const refreshBcv = async () => {
+    setBcvLoading(true);
+    try {
+      const data = await fetchBcvRate();
+      if (data?.rate) {
+        setBcvRate(Number(data.rate).toFixed(2));
+        setBcvSource(data.source || 'bcv_live');
+      }
+    } catch {
+      setBcvSource('config_fallback');
+    } finally {
+      setBcvLoading(false);
+    }
+  };
+
   useEffect(() => {
     checkHealth()
       .then(setHealth)
@@ -65,6 +83,7 @@ export default function App() {
     getMe()
       .then(setCurrentUser)
       .catch(() => setCurrentUser(null));
+    refreshBcv();
 
     return () => {
       unsubscribeRef.current?.();
@@ -195,6 +214,9 @@ export default function App() {
                 setBudget={setBudget}
                 bcvRate={bcvRate}
                 setBcvRate={setBcvRate}
+                bcvSource={bcvSource}
+                bcvLoading={bcvLoading}
+                onRefreshBcv={refreshBcv}
                 projectFile={projectFile}
                 setProjectFile={setProjectFile}
                 proposalFiles={proposalFiles}

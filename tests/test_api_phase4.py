@@ -129,6 +129,17 @@ def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     assert pdf_res.status_code == 200
     assert pdf_res.content.startswith(b"%PDF-")
 
+    salida_res = client.get(f"/api/v1/reports/{eval_id}/salida.json")
+    assert salida_res.status_code == 200
+    salida_data = salida_res.json()
+    assert salida_data["reto"] == "propuesta_servicios"
+    assert len(salida_data["ranking"]) == 4
+    assert len(salida_data["procesados"]) == 4
+
+    bcv_res = client.get("/api/v1/finance/bcv-rate")
+    assert bcv_res.status_code == 200
+    assert float(bcv_res.json()["rate"]) > 0
+
     # Verificar que todos los artefactos en bóveda están cifrados
     for enc_file in vault.storage_dir.rglob("*.enc"):
         raw = enc_file.read_bytes()

@@ -18,6 +18,7 @@ from app.security.auth_rbac import (
     resolve_request_user,
 )
 from app.services.evaluation_store import EvaluationManager
+from app.services.financial import fetch_live_bcv_rate
 from app.services.exporter import (
     export_report_csv,
     export_report_markdown,
@@ -661,6 +662,12 @@ async def download_report_csv(request: Request, evaluation_id: str) -> Response:
     )
 
 
+@api_router.get("/finance/bcv-rate")
+async def get_bcv_rate() -> dict[str, Any]:
+    """Retorna la tasa oficial BCV vigente con fallback seguro."""
+    return await fetch_live_bcv_rate()
+
+
 @api_router.get("/reports/{evaluation_id}/salida.json")
 async def download_report_salida_json(request: Request, evaluation_id: str) -> Response:
     from pathlib import Path
@@ -668,6 +675,7 @@ async def download_report_salida_json(request: Request, evaluation_id: str) -> R
         RETO_OFICIAL,
         get_git_commit_sha,
         get_gitlab_repo_path,
+        validate_salida_payload,
     )
 
     mgr = _manager(request)
@@ -699,10 +707,13 @@ async def download_report_salida_json(request: Request, evaluation_id: str) -> R
     procesados = [
         {
             "archivo": row.get("filename") or f"{row['proposal_id']}.pdf",
-            "hora": ts_map.get(row.get("filename"), fin),
+            "hora": max(inicio, ts_map.get(row.get("filename"), fin)),
         }
         for row in table
     ]
+    if procesados:
+        fin = max([fin, *(p["hora"] for p in procesados)])
+
     salida = {
         "reto": RETO_OFICIAL,
         "repositorio": repositorio,
@@ -712,6 +723,12 @@ async def download_report_salida_json(request: Request, evaluation_id: str) -> R
         "procesados": procesados,
         "ranking": [row["proposal_id"] for row in table],
     }
+    errors = validate_salida_payload(salida)
+    if errors:
+        raise HTTPException(
+            status_code=500,
+            detail="salida.json no superó validación: " + "; ".join(errors),
+        )
     return Response(
         content=(json.dumps(salida, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
         media_type="application/json; charset=utf-8",

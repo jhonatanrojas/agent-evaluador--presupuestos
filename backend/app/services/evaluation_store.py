@@ -519,6 +519,7 @@ class EvaluationManager:
             market_researcher = MarketPriceResearcher(
                 vault=self.vault,
                 enable_live_web=job.enable_live_web,
+                timeout_seconds=4.5,
                 max_concurrency=4,
             )
             ranker = ProposalRanker(

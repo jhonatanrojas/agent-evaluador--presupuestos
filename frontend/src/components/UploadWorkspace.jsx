@@ -25,6 +25,9 @@ export function UploadWorkspace({
   setBudget,
   bcvRate,
   setBcvRate,
+  bcvSource,
+  bcvLoading,
+  onRefreshBcv,
   projectFile,
   setProjectFile,
   proposalFiles,
@@ -199,11 +202,16 @@ export function UploadWorkspace({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setBcvRate('50.00')}
-                  className="px-2.5 py-2.5 text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-600/20 dark:hover:bg-blue-600/30 dark:text-blue-300 border-l border-slate-200 dark:border-slate-800 shrink-0 transition"
-                  title="Aplicar tasa referencial BCV (Bs. 50.00 / USD)"
+                  disabled={bcvLoading}
+                  onClick={() => (onRefreshBcv ? onRefreshBcv() : setBcvRate('50.00'))}
+                  className="px-2.5 py-2.5 text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-700 dark:bg-blue-600/20 dark:hover:bg-blue-600/30 dark:text-blue-300 border-l border-slate-200 dark:border-slate-800 shrink-0 transition"
+                  title={
+                    bcvSource === 'bcv_live'
+                      ? 'Tasa oficial BCV en vivo (clic para actualizar)'
+                      : 'Obtener tasa oficial BCV vigente'
+                  }
                 >
-                  Ref. BCV
+                  {bcvLoading ? 'BCV...' : bcvSource === 'bcv_live' ? 'BCV Vivo' : 'Ref. BCV'}
                 </button>
               </div>
             </div>
