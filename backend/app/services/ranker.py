@@ -104,6 +104,8 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
         score += 2.0
     if "ddr5" in low:
         score += 2.0
+    if "ecc" in low or "rdimm" in low:
+        score += 1.5
     if re.search(r"\b1\s*x\s*(?:8|16|32)\s*gb\b", low):
         score -= 1.5  # single-channel reduce ancho de banda de memoria
 
@@ -174,6 +176,26 @@ def _score_performance(
 
     student_parts: list[str] = []
     teacher_parts: list[str] = []
+    unlabeled_hw_parts: list[str] = []
+    _hw_kws = (
+        "procesador",
+        "cpu",
+        "placa",
+        "ram",
+        "memoria",
+        "almacenamiento",
+        "disco",
+        "nvme",
+        "ssd",
+        "gpu",
+        "gráfica",
+        "grafica",
+        "rtx",
+        "rx ",
+        "ryzen",
+        "core i",
+        "xeon",
+    )
 
     for item in proposal.line_items:
         nm = item.item_name.lower()
@@ -182,6 +204,11 @@ def _score_performance(
             student_parts.append(seg)
         elif re.search(r"(?:docent|profesor|instructor|maestr|\[\s*doc\b)", nm):
             teacher_parts.append(seg)
+        elif any(k in seg.lower() for k in _hw_kws):
+            unlabeled_hw_parts.append(seg)
+
+    if not student_parts and teacher_parts and unlabeled_hw_parts:
+        student_parts = unlabeled_hw_parts
 
     if student_parts and teacher_parts:
         s_score, s_reasons = _score_station_hw(" ".join(student_parts), "Estudiantes: ")
@@ -245,7 +272,14 @@ def _score_protection_and_peripherals(
     elif "ips" in text:
         score += 18.0
 
-    if "mecánico" in text or "mecanico" in text or "keychron" in text or "k845" in text:
+    if (
+        "mecánico" in text
+        or "mecanico" in text
+        or "keychron" in text
+        or "k845" in text
+        or "mx keys" in text
+        or "mx master" in text
+    ):
         score += 16.0
         reasons.append("Periféricos mecánicos/alta durabilidad")
     elif "redragon" in text or re.search(r"logitech\s+[gm]\d{2,3}", text):
@@ -285,7 +319,10 @@ def _score_warranty_and_support(proposal: IngestedProposal) -> tuple[float, list
     score = 35.0
 
     months = _extract_warranty_months(proposal)
-    if months >= 24:
+    if months >= 48:
+        score += 47.0
+        reasons.append(f"Garantía extendida de {months} meses")
+    elif months >= 24:
         score += 42.0
         reasons.append(f"Garantía extendida de {months} meses")
     elif months >= 18:
@@ -294,7 +331,10 @@ def _score_warranty_and_support(proposal: IngestedProposal) -> tuple[float, list
     else:
         score += 14.0
 
-    if "24h" in text or "semestral" in text or "presencial" in text:
+    if any(
+        k in text
+        for k in ("24h", "semestral", "presencial", "nbd", "prosupport", "premier support")
+    ):
         score += 18.0
         reasons.append("Soporte en sitio prioritario (24h/preventivo)")
     elif "48h" in text or "en sitio" in text:
@@ -551,7 +591,7 @@ class ProposalRanker:
                     user_prompt=user_prompt,
                     temperature=0.0,
                 ),
-                timeout=15.0,
+                timeout=25.0,
             )
         except Exception:
             return valid
