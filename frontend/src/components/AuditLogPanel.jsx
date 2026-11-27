@@ -129,7 +129,7 @@ export function AuditLogPanel({ currentUser, onToast }) {
                 ? 'ALERTA DE INTEGRIDAD: Cadena SHA-256 alterada'
                 : 'Verificando Integridad Criptográfica...'}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-0.5 tabular-nums">
               {data
                 ? `${data.total} registro(s) encadenados verificados.${
                     verifiedAt ? ` Última verificación: ${verifiedAt}.` : ''
@@ -229,59 +229,98 @@ export function AuditLogPanel({ currentUser, onToast }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredEntries.map((row) => {
-                    const roleMeta = ROLE_META[row.role];
-                    return (
-                      <tr
-                        key={row.id}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
-                      >
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                          #{row.id}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                          {formatDateTime(row.timestamp)}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-slate-900 dark:text-white">
-                              {cleanText(row.username, 'sistema')}
-                            </span>
-                            <span
-                              className={`text-xs font-bold px-2 py-0.5 rounded border ${
-                                roleMeta?.cls ||
-                                'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              {roleMeta?.badge || cleanText(row.role, 'sistema')}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono font-semibold text-indigo-700 dark:text-indigo-300">
-                          {cleanText(row.action)}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300">
-                          {cleanText(row.resource_type)}:{cleanText(row.resource_id)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                  {filteredEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 px-4 text-center">
+                        <p className="text-sm text-slate-600 dark:text-slate-400">
+                          Ningún evento de auditoría coincide con los filtros actuales.
+                        </p>
+                        {(search || userFilter !== 'all' || actionFilter !== 'all') && (
                           <button
                             type="button"
-                            onClick={() => copyHash(row.id, row.entry_hash)}
-                            aria-label={`Copiar hash SHA-256 del registro ${row.id}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
-                            title="Copiar hash SHA-256 completo"
+                            onClick={() => {
+                              setSearch('');
+                              setUserFilter('all');
+                              setActionFilter('all');
+                            }}
+                            className="mt-3 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                           >
-                            <span>{cleanText(row.entry_hash).slice(0, 14)}…</span>
-                            {copiedId === row.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
+                            Limpiar filtros
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredEntries.map((row) => {
+                      const roleMeta = ROLE_META[row.role];
+                      const actionStr = cleanText(row.action, 'evento');
+                      const resourceStr =
+                        [cleanText(row.resource_type), cleanText(row.resource_id)]
+                          .filter(Boolean)
+                          .join(':') || '—';
+                      const hashStr = cleanText(row.entry_hash);
+                      return (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
+                        >
+                          <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                            #{row.id}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                            {formatDateTime(row.timestamp)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                {cleanText(row.username, 'sistema')}
+                              </span>
+                              <span
+                                className={`text-xs font-bold px-2 py-0.5 rounded border ${
+                                  roleMeta?.cls ||
+                                  'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {roleMeta?.badge || cleanText(row.role, 'sistema')}
+                              </span>
+                            </div>
+                          </td>
+                          <td
+                            className="py-2.5 px-3 font-mono font-semibold text-indigo-700 dark:text-indigo-300 max-w-[180px] truncate"
+                            title={actionStr}
+                          >
+                            {actionStr}
+                          </td>
+                          <td
+                            className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 max-w-[220px] truncate"
+                            title={resourceStr}
+                          >
+                            {resourceStr}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                            {hashStr ? (
+                              <button
+                                type="button"
+                                onClick={() => copyHash(row.id, hashStr)}
+                                aria-label={`Copiar hash SHA-256 del registro ${row.id}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
+                                title="Copiar hash SHA-256 completo"
+                              >
+                                <span>{hashStr.slice(0, 14)}…</span>
+                                {copiedId === row.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">Sin hash</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageSquare,
   Send,
@@ -7,9 +7,10 @@ import {
   Sparkles,
   FileSearch,
   ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import { askRagChat, createReview, listReviews } from '../api';
-import { cleanText, formatDateTime } from '../utils/format';
+import { ROLE_META, cleanText, formatDateTime } from '../utils/format';
 
 export function RagChatView({
   evaluationId,
@@ -19,10 +20,15 @@ export function RagChatView({
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
+  const endRef = useRef(null);
 
   useEffect(() => {
     setMessages([]);
   }, [evaluationId]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, chatLoading]);
 
   const suggestedQuestions = useMemo(() => {
     const firstDiscarded = discardVerdicts?.[0]?.provider_name;
@@ -56,7 +62,12 @@ export function RagChatView({
     } catch (err) {
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', text: err.message, citations: [] },
+        {
+          role: 'assistant',
+          isError: true,
+          text: err?.message || 'Error al consultar el expediente.',
+          citations: [],
+        },
       ]);
     } finally {
       setChatLoading(false);
@@ -119,22 +130,27 @@ export function RagChatView({
               className={`p-3.5 rounded-xl leading-relaxed ${
                 m.role === 'user'
                   ? 'bg-indigo-600 text-white ml-10 shadow-sm'
+                  : m.isError
+                  ? 'bg-rose-50 border border-rose-200 text-rose-900 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-100 mr-8 shadow-sm'
                   : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 mr-8 whitespace-pre-line shadow-sm'
               }`}
             >
               <div>{m.text}</div>
               {m.citations?.length > 0 && (
-                <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-1.5">
+                <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                    Evidencia:
+                  </span>
                   {m.citations.map((c, i) => (
                     <button
                       key={i}
                       type="button"
                       onClick={() => onInspectProposal?.(c.source_id)}
                       className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:text-indigo-200 dark:border-indigo-500/30 font-mono font-semibold transition"
-                      title={`Abrir detalle de ${c.source_id}`}
+                      title={`Abrir detalle de ${cleanText(c.provider_name || c.label, c.source_id)}`}
                     >
                       <FileSearch className="w-3.5 h-3.5" />
-                      [{cleanText(c.source_id)}]
+                      <span>{cleanText(c.provider_name || c.label, cleanText(c.source_id, 'Fuente'))}</span>
                     </button>
                   ))}
                 </div>
@@ -145,11 +161,13 @@ export function RagChatView({
         {chatLoading && (
           <div
             aria-live="polite"
-            className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 mr-12 animate-pulse text-xs"
+            className="inline-flex items-center gap-2 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 mr-12 text-xs font-medium shadow-sm"
           >
-            Consultando documentos verificados del expediente...
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+            <span>Analizando expediente verificado...</span>
           </div>
         )}
+        <div ref={endRef} />
       </div>
 
       <div className="flex gap-2">
@@ -168,7 +186,7 @@ export function RagChatView({
             }
           }}
           placeholder="Ej. ¿Por qué se descartó esta propuesta o cuál ofrece mejor garantía?"
-          className="flex-1 h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400"
+          className="flex-1 h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400"
         />
         <button
           type="button"
@@ -176,8 +194,8 @@ export function RagChatView({
           onClick={() => sendQuestion()}
           className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition"
         >
-          <Send className="w-4 h-4" strokeWidth={1.75} />
-          <span>Consultar</span>
+          {chatLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" strokeWidth={1.75} />}
+          <span>{chatLoading ? 'Analizando...' : 'Consultar'}</span>
         </button>
       </div>
     </section>
@@ -342,7 +360,7 @@ export function HumanReviewView({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Nota técnica o financiera del comité (cifrada con AES-256-GCM en la bitácora)..."
-            className="w-full rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 disabled:opacity-60"
+            className="w-full rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 disabled:opacity-60"
           />
         </div>
 
@@ -352,7 +370,7 @@ export function HumanReviewView({
             <strong className="text-slate-900 dark:text-white">
               {cleanText(currentUser?.full_name, currentUser?.username)}
             </strong>{' '}
-            ({cleanText(currentUser?.role)})
+            ({ROLE_META[currentUser?.role]?.fullLabel || cleanText(currentUser?.role)})
           </span>
           <button
             type="submit"
@@ -395,7 +413,7 @@ export function HumanReviewView({
                   <strong className="text-slate-900 dark:text-white">
                     {cleanText(rev.reviewer_username)}
                   </strong>{' '}
-                  ({cleanText(rev.reviewer_role)}) —{' '}
+                  ({ROLE_META[rev.reviewer_role]?.badge || cleanText(rev.reviewer_role)}) —{' '}
                   <span className="font-bold text-emerald-800 dark:text-emerald-300">
                     {cleanText(rev.decision)}
                   </span>

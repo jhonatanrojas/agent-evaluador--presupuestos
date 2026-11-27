@@ -15,14 +15,17 @@ export function StatusConfirmationModal({
 }) {
   const [selectedProposalId, setSelectedProposalId] = useState(defaultProposalId);
   const [reason, setReason] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
   const [localError, setLocalError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setSelectedProposalId(defaultProposalId || validProposals[0]?.proposal_id || '');
     setReason('');
+    setConfirmed(false);
     setLocalError('');
-  }, [isOpen, defaultProposalId, validProposals]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, defaultProposalId]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -47,8 +50,17 @@ export function StatusConfirmationModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!reason.trim()) {
-      setLocalError('Debes ingresar una observación o motivo de acta para dejar registro auditado.');
+    const minLen = isAdjudication || isClose ? 10 : 3;
+    if (reason.trim().length < minLen) {
+      setLocalError(
+        isAdjudication || isClose
+          ? 'Ingresa un motivo o referencia de acta de al menos 10 caracteres.'
+          : 'Debes ingresar una observación o motivo de acta para dejar registro auditado.',
+      );
+      return;
+    }
+    if ((isAdjudication || isClose) && !confirmed) {
+      setLocalError('Debes marcar la casilla de confirmación oficial antes de continuar.');
       return;
     }
     setLocalError('');
@@ -188,6 +200,23 @@ export function StatusConfirmationModal({
             )}
           </div>
 
+          {(isAdjudication || isClose) && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(e) => {
+                  setConfirmed(e.target.checked);
+                  if (localError) setLocalError('');
+                }}
+                className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>
+                Confirmo esta decisión oficial irreversible del Comité con registro inmutable en bitácora SHA-256.
+              </span>
+            </label>
+          )}
+
           <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -204,7 +233,7 @@ export function StatusConfirmationModal({
               </button>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || ((isAdjudication || isClose) && !confirmed)}
                 className={`h-10 px-4 rounded-lg text-white text-sm font-semibold shadow-sm transition disabled:opacity-60 ${
                   isReopen
                     ? 'bg-amber-600 hover:bg-amber-700'

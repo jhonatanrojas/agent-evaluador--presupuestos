@@ -14,9 +14,14 @@ const PITCH_STEPS = [
 export function PresentationPill({ activePitchStep, onJump, onExit }) {
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape') {
-        onExit();
+      if (e.key !== 'Escape') return;
+      if (
+        document.fullscreenElement ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
       }
+      onExit();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

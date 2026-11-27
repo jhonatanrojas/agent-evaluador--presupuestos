@@ -301,13 +301,18 @@ export function getSalidaJsonDownloadUrl(evaluationId) {
 }
 
 export async function downloadReportFile(url, fallbackFilename = 'documento') {
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    headers: authHeaders(),
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+  } catch {
+    throw new Error('No hay conexión con el servidor SIAE para descargar el archivo.');
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || 'No se pudo descargar el archivo');
+    throw new Error(body.detail || `Error HTTP ${res.status} al descargar el archivo`);
   }
   const blob = await res.blob();
   const disposition = res.headers.get('Content-Disposition') || '';
@@ -321,7 +326,7 @@ export async function downloadReportFile(url, fallbackFilename = 'documento') {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+  window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 10000);
   return filename;
 }
 

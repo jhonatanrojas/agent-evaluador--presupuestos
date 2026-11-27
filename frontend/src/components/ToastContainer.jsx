@@ -26,7 +26,7 @@ export function ToastContainer({ toasts, onDismiss }) {
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+      className="fixed top-20 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
     >
       {toasts.map((t) => {
         const Icon = ICON_MAP[t.type] || Info;

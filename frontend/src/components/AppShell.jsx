@@ -118,7 +118,7 @@ export function AppShell({
     },
     {
       id: 'architecture',
-      label: '🏗️ Arquitectura 2.5D',
+      label: 'Arquitectura 2.5D',
       icon: Layers,
       badge: 'LIVE',
       badgeCls:

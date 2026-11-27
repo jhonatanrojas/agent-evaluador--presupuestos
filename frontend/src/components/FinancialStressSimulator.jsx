@@ -1,22 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SlidersHorizontal, RotateCcw, Award, AlertTriangle } from 'lucide-react';
-import { cleanText, formatUsd, formatVes } from '../utils/format';
+import { cleanText, formatUsd, formatVes, safeNumber } from '../utils/format';
 
 export function FinancialStressSimulator({ validProposals = [], baseBcvRate = 50 }) {
   const [bcvDeltaPct, setBcvDeltaPct] = useState(0);
   const [freightContingencyPct, setFreightContingencyPct] = useState(0);
   const [applyIgtf, setApplyIgtf] = useState(false);
 
+  useEffect(() => {
+    setBcvDeltaPct(0);
+    setFreightContingencyPct(0);
+    setApplyIgtf(false);
+  }, [baseBcvRate, validProposals]);
+
   const simulation = useMemo(() => {
     if (!validProposals.length) return null;
 
-    const simRate = Math.max(1, baseBcvRate * (1 + bcvDeltaPct / 100));
+    const safeRate = Math.max(0.01, safeNumber(baseBcvRate, 50));
+    const simRate = Math.max(1, safeRate * (1 + bcvDeltaPct / 100));
     const igtfFactor = applyIgtf ? 1.03 : 1.0;
 
     const rows = validProposals.map((row, idx) => {
-      const baseTcoUsd = Number(row.tco_usd || 0);
+      const baseTcoUsd = safeNumber(row.tco_usd, 0);
       const freightBase =
-        Number(row.shipping_freight_usd || 0) + Number(row.hidden_surcharges_usd || 0);
+        safeNumber(row.shipping_freight_usd, 0) + safeNumber(row.hidden_surcharges_usd, 0);
       const freightExtra = freightBase * (freightContingencyPct / 100);
       const simUsd = (baseTcoUsd + freightExtra) * igtfFactor;
       const simVes = simUsd * simRate;
@@ -209,9 +216,9 @@ export function FinancialStressSimulator({ validProposals = [], baseBcvRate = 50
                     </span>
                   )}
                 </div>
-                <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-white text-right">
+                <div className="ml-auto font-mono tabular-nums font-bold text-slate-900 dark:text-white text-right whitespace-nowrap">
                   {formatUsd(r.simUsd)}{' '}
-                  <span className="text-slate-500 dark:text-slate-400 font-normal">
+                  <span className="text-slate-500 dark:text-slate-400 font-normal whitespace-nowrap">
                     ({formatVes(r.simVes)})
                   </span>
                 </div>

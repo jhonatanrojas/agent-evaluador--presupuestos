@@ -8,6 +8,7 @@ import {
   XCircle,
   FileCheck2,
   ArrowLeft,
+  Loader2,
 } from 'lucide-react';
 import { verifyDocumentPdf, verifyDocumentSeal } from '../api';
 import { cleanText, formatDateTime, formatUsd, formatVes } from '../utils/format';
@@ -109,38 +110,55 @@ export function VerifyDocumentPanel({ initialSeal = '', onBackToLogin }) {
         />
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={loading ? -1 : 0}
+          aria-disabled={loading}
           aria-label="Subir acta PDF para verificar autenticidad"
-          onClick={() => fileRef.current?.click()}
+          onClick={() => !loading && fileRef.current?.click()}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (!loading && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               fileRef.current?.click();
             }
           }}
           onDragOver={(e) => {
             e.preventDefault();
-            setDragOver(true);
+            if (!loading) setDragOver(true);
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
-            handleFileCheck(e.dataTransfer?.files?.[0]);
+            if (!loading) handleFileCheck(e.dataTransfer?.files?.[0]);
           }}
-          className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 cursor-pointer transition ${
-            dragOver
-              ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
-              : 'border-slate-300 hover:border-indigo-500 bg-slate-50 dark:border-slate-700 dark:hover:border-indigo-500 dark:bg-slate-950'
+          className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 transition ${
+            loading
+              ? 'border-indigo-400 bg-indigo-50/60 dark:bg-indigo-950/30 cursor-wait opacity-85'
+              : dragOver
+              ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15 cursor-pointer'
+              : 'border-slate-300 hover:border-indigo-500 bg-slate-50 dark:border-slate-700 dark:hover:border-indigo-500 dark:bg-slate-950 cursor-pointer'
           }`}
         >
-          <UploadCloud className="w-8 h-8 mb-2 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
-          <span className="text-sm font-bold text-slate-900 dark:text-white text-center">
-            Arrastra un Acta u Oficio PDF aquí o haz clic para verificar
-          </span>
-          <span className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Validación bit-a-bit SHA-256 + Firma Asimétrica Ed25519
-          </span>
+          {loading ? (
+            <>
+              <Loader2 className="w-8 h-8 mb-2 text-indigo-600 dark:text-indigo-400 animate-spin" />
+              <span className="text-sm font-bold text-slate-900 dark:text-white text-center">
+                Calculando SHA-256 y validando firma Ed25519...
+              </span>
+              <span className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Verificando integridad criptográfica del documento
+              </span>
+            </>
+          ) : (
+            <>
+              <UploadCloud className="w-8 h-8 mb-2 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
+              <span className="text-sm font-bold text-slate-900 dark:text-white text-center">
+                Arrastra un Acta u Oficio PDF aquí o haz clic para verificar
+              </span>
+              <span className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Validación bit-a-bit SHA-256 + Firma Asimétrica Ed25519
+              </span>
+            </>
+          )}
         </div>
 
         {/* Búsqueda por Código de Sello QR */}
@@ -175,6 +193,30 @@ export function VerifyDocumentPanel({ initialSeal = '', onBackToLogin }) {
         )}
       </section>
 
+      {/* Guía inicial cuando aún no hay documento verificado */}
+      {!result && !loading && !error && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-700 dark:text-slate-300">
+          <div className="space-y-1">
+            <span className="font-bold text-indigo-700 dark:text-indigo-300">1. Descarga el Acta PDF</span>
+            <p className="text-slate-600 dark:text-slate-400">
+              Exporta el Informe Ejecutivo o el Oficio de Adjudicación desde un expediente evaluado.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <span className="font-bold text-indigo-700 dark:text-indigo-300">2. Sube el archivo o código QR</span>
+            <p className="text-slate-600 dark:text-slate-400">
+              Arrastra el PDF arriba o pega el identificador de sello (ej. ACTA-...).
+            </p>
+          </div>
+          <div className="space-y-1">
+            <span className="font-bold text-indigo-700 dark:text-indigo-300">3. Verificación bit-a-bit</span>
+            <p className="text-slate-600 dark:text-slate-400">
+              Comprueba la huella SHA-256 y firma Ed25519 sin alterar el contenido.
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Resultado del Verificador */}
       {result && (
         <section
@@ -205,7 +247,9 @@ export function VerifyDocumentPanel({ initialSeal = '', onBackToLogin }) {
                   </>
                 )}
               </h2>
-              <p className="text-sm leading-relaxed">{result.message}</p>
+              <p className="text-sm leading-relaxed">
+                {cleanText(result.message, isAuthentic ? 'Documento íntegro.' : 'No coincide con el sello.')}
+              </p>
             </div>
           </div>
 
@@ -223,37 +267,41 @@ export function VerifyDocumentPanel({ initialSeal = '', onBackToLogin }) {
             {result.issued_at && (
               <div>
                 <span className="text-slate-500 dark:text-slate-400">Emitida: </span>
-                <strong className="font-mono">{formatDateTime(result.issued_at)}</strong>
+                <strong className="font-mono tabular-nums">{formatDateTime(result.issued_at)}</strong>
               </div>
             )}
-            {result.summary?.project_name && (
+            {cleanText(result.summary?.project_name) && (
               <div>
                 <span className="text-slate-500 dark:text-slate-400">Proceso: </span>
-                <strong>{result.summary.project_name}</strong>
+                <strong>{cleanText(result.summary.project_name)}</strong>
               </div>
             )}
-            {result.summary?.recommended_provider && (
+            {cleanText(result.summary?.recommended_provider) && (
               <div className="sm:col-span-2">
                 <span className="text-slate-500 dark:text-slate-400">Proveedor Recomendado: </span>
-                <strong>{result.summary.recommended_provider}</strong>
+                <strong>{cleanText(result.summary.recommended_provider)}</strong>
                 {result.summary.recommended_tco_usd != null && (
-                  <span className="font-mono ml-2">
-                    ({formatUsd(result.summary.recommended_tco_usd)} / {formatVes(result.summary.recommended_tco_ves || 0)})
+                  <span className="font-mono tabular-nums ml-2">
+                    ({formatUsd(result.summary.recommended_tco_usd)}
+                    {result.summary.recommended_tco_ves != null
+                      ? ` / ${formatVes(result.summary.recommended_tco_ves)}`
+                      : ''}
+                    )
                   </span>
                 )}
               </div>
             )}
-            {result.expected_sha256 && (
+            {cleanText(result.expected_sha256) && (
               <div className="sm:col-span-2 font-mono break-all">
                 <span className="text-slate-500 dark:text-slate-400">SHA-256 Esperado: </span>
-                {result.expected_sha256}
+                {cleanText(result.expected_sha256)}
               </div>
             )}
-            {result.received_sha256 && (
+            {cleanText(result.received_sha256) && (
               <div className="sm:col-span-2 font-mono break-all">
                 <span className="text-slate-500 dark:text-slate-400">SHA-256 Recibido: </span>
                 <span className={isTampered ? 'text-rose-700 dark:text-rose-300 font-bold' : ''}>
-                  {result.received_sha256}
+                  {cleanText(result.received_sha256)}
                 </span>
               </div>
             )}

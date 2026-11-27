@@ -76,6 +76,19 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation, onToast, onProjec
     }
   };
 
+  const modalValidProposals = useMemo(() => {
+    if (!confirmTarget?.project?.recommended_provider) return [];
+    const p = confirmTarget.project;
+    return [
+      {
+        proposal_id: p.adjudicated_proposal_id || p.recommended_proposal_id || null,
+        provider_name: p.recommended_provider,
+        tco_usd: p.recommended_tco_usd || 0,
+        tco_ves: p.recommended_tco_ves || 0,
+      },
+    ];
+  }, [confirmTarget]);
+
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((p) => {
@@ -169,10 +182,24 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation, onToast, onProjec
           ))}
         </div>
       ) : filteredProjects.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-600 dark:text-slate-400">
-          {projects.length === 0
-            ? 'No hay procesos registrados todavía. Inicia una Nueva Evaluación para crear el primer expediente.'
-            : 'Ningún proceso coincide con los filtros seleccionados.'}
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-600 dark:text-slate-400 space-y-3">
+          <p>
+            {projects.length === 0
+              ? 'No hay procesos registrados todavía. Inicia una Nueva Evaluación para crear el primer expediente.'
+              : 'Ningún proceso coincide con los filtros seleccionados.'}
+          </p>
+          {projects.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setStageFilter('Todos');
+              }}
+              className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -188,9 +215,9 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation, onToast, onProjec
                 key={p.project_id}
                 className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-slate-50/70 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/40 transition"
               >
-                <div className="space-y-1.5 min-w-0">
+                <div className="space-y-1.5 flex-1 min-w-[260px]">
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="font-bold text-base text-slate-900 dark:text-white">
+                    <span className="font-bold text-base text-slate-900 dark:text-white break-words">
                       {cleanText(p.name, 'Proceso sin título')}
                     </span>
                     <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${badge}`}>
@@ -257,13 +284,19 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation, onToast, onProjec
                     </button>
                   )}
 
+                  {isAuditor && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 px-2 py-1">
+                      <Lock className="w-3.5 h-3.5" /> Solo lectura
+                    </span>
+                  )}
+
                   {!isAuditor &&
                     currentUser?.role === 'aprobador' &&
                     p.status === 'En revisión del comité' && (
                       <button
                         type="button"
                         onClick={() => setConfirmTarget({ project: p, targetStatus: 'Adjudicado' })}
-                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition"
                       >
                         <CheckCircle className="w-3.5 h-3.5" />
                         Adjudicar
@@ -293,17 +326,11 @@ export function ProjectsPanel({ currentUser, onOpenEvaluation, onToast, onProjec
         isOpen={Boolean(confirmTarget)}
         targetStatus={confirmTarget?.targetStatus || ''}
         projectName={confirmTarget?.project?.name || ''}
-        validProposals={
-          confirmTarget?.project?.recommended_provider
-            ? [
-                {
-                  proposal_id: confirmTarget.project.adjudicated_proposal_id || 'recommended',
-                  provider_name: confirmTarget.project.recommended_provider,
-                  tco_usd: confirmTarget.project.recommended_tco_usd || 0,
-                  tco_ves: confirmTarget.project.recommended_tco_ves || 0,
-                },
-              ]
-            : []
+        validProposals={modalValidProposals}
+        defaultProposalId={
+          confirmTarget?.project?.adjudicated_proposal_id ||
+          confirmTarget?.project?.recommended_proposal_id ||
+          ''
         }
         bcvRate={confirmTarget?.project?.bcv_rate_usd_ves || 50}
         loading={transitioning}

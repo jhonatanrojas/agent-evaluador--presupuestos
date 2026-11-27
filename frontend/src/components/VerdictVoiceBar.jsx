@@ -5,7 +5,7 @@ import {
   fetchVerdictAudioBlobUrl,
   getOficioPdfDownloadUrl,
 } from '../api';
-import { cleanText } from '../utils/format';
+import { cleanText, safeNumber } from '../utils/format';
 
 const NATURAL_VOICE_HINTS = [
   'google',
@@ -115,7 +115,7 @@ function splitSpeechSentences(text, maxChars = 175) {
 }
 
 function formatMoneyForVoice(value) {
-  const num = Number(value || 0);
+  const num = safeNumber(value, 0);
   const rounded = Math.round(num);
   if (Math.abs(num - rounded) < 0.005) {
     return rounded.toLocaleString('es-VE');
@@ -123,7 +123,7 @@ function formatMoneyForVoice(value) {
   return num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function VerdictVoiceBar({ report, onToast }) {
+export function VerdictVoiceBar({ report, onToast, userKey }) {
   const [speaking, setSpeaking] = useState(false);
   const [loadingAudio, setLoadingAudio] = useState(false);
   const [engineLabel, setEngineLabel] = useState('');
@@ -217,17 +217,24 @@ export function VerdictVoiceBar({ report, onToast }) {
 
   useEffect(() => {
     stopPlayback();
-  }, [report?.evaluation_id, stopPlayback]);
+  }, [report?.evaluation_id, userKey, stopPlayback]);
 
   useEffect(() => {
+    const onUnload = () => {
+      if (speechSupported) {
+        window.speechSynthesis.cancel();
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
     return () => {
+      window.removeEventListener('beforeunload', onUnload);
       stopPlayback();
       for (const url of audioBlobCacheRef.current.values()) {
         window.URL.revokeObjectURL(url);
       }
       audioBlobCacheRef.current.clear();
     };
-  }, [stopPlayback]);
+  }, [speechSupported, stopPlayback]);
 
   if (!report?.recommended) return null;
 
@@ -445,7 +452,7 @@ export function VerdictVoiceBar({ report, onToast }) {
           type="button"
           disabled={downloadingOficio}
           onClick={handleDownloadOficio}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition"
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition"
         >
           <FileText className="w-3.5 h-3.5" />
           <span>

@@ -923,7 +923,7 @@ export function FeasibilityReport({
                             key={row.proposal_id}
                             className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100"
                           >
-                            {formatMoney(acct.declared, acct.declared * bcvRate, currencyMode)}
+                            <MoneyStack usd={acct.declared} ves={acct.declared * bcvRate} mode={currencyMode} />
                           </td>
                         );
                       })}
@@ -940,12 +940,21 @@ export function FeasibilityReport({
                             className={`py-3 px-4 text-right font-mono tabular-nums font-semibold ${
                               acct.netDelta > 0
                                 ? 'text-amber-800 dark:text-amber-300'
+                                : acct.netDelta < 0
+                                ? 'text-rose-700 dark:text-rose-300'
                                 : 'text-emerald-800 dark:text-emerald-300'
                             }`}
                           >
-                            {acct.netDelta > 0
-                              ? `+${formatMoney(acct.netDelta, acct.netDelta * bcvRate, currencyMode)}`
-                              : formatMoney(0, 0, currencyMode)}
+                            {Math.abs(acct.netDelta) > 0.01 ? (
+                              <MoneyStack
+                                usd={acct.netDelta}
+                                ves={acct.netDelta * bcvRate}
+                                mode={currencyMode}
+                                sign={acct.netDelta > 0 ? '+' : ''}
+                              />
+                            ) : (
+                              <MoneyStack usd={0} ves={0} mode={currencyMode} />
+                            )}
                           </td>
                         );
                       })}
@@ -963,7 +972,7 @@ export function FeasibilityReport({
                               : 'text-slate-900 dark:text-white'
                           }`}
                         >
-                          {formatMoney(row.tco_usd, row.tco_ves, currencyMode)}
+                          <MoneyStack usd={row.tco_usd} ves={row.tco_ves} mode={currencyMode} />
                         </td>
                       ))}
                     </tr>
@@ -1031,7 +1040,9 @@ export function FeasibilityReport({
                   {filteredRows.map((row) => {
                     const validRank = validRankById[row.proposal_id] || null;
                     const acct = computeAccountingBreakdown(row);
-                    const ext = cleanText(row.source_format) || getExt(row.filename || '');
+                    const ext = (cleanText(row.source_format) || getExt(row.filename || ''))
+                      .toLowerCase()
+                      .replace(/^\./, '');
                     const fmtBadge = MULTIMODAL_BADGE[ext] || {
                       label: ext.toUpperCase() || 'DOC',
                       cls: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
@@ -1100,23 +1111,28 @@ export function FeasibilityReport({
                           )}
                         </td>
 
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 text-xs font-semibold whitespace-nowrap">
-                          {formatMoney(acct.declared, declaredVes, currencyMode)}
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 text-xs font-semibold">
+                          <MoneyStack usd={acct.declared} ves={declaredVes} mode={currencyMode} />
                         </td>
 
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
                           {acct.unincludedFreight > 0 ? (
                             <span className="font-bold text-amber-800 dark:text-amber-300">
-                              +{formatMoney(acct.unincludedFreight, acct.unincludedFreight * bcvRate, currencyMode)}
+                              <MoneyStack
+                                usd={acct.unincludedFreight}
+                                ves={acct.unincludedFreight * bcvRate}
+                                mode={currencyMode}
+                                sign="+"
+                              />
                             </span>
                           ) : (
                             <span className="text-slate-500 dark:text-slate-400">
-                              {formatMoney(0, 0, currencyMode)}
+                              <MoneyStack usd={0} ves={0} mode={currencyMode} />
                             </span>
                           )}
                         </td>
 
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
                           {Math.abs(otherAdditions) > 0.01 ? (
                             <span
                               className={`font-bold ${
@@ -1125,24 +1141,27 @@ export function FeasibilityReport({
                                   : 'text-rose-700 dark:text-rose-300'
                               }`}
                             >
-                              {otherAdditions > 0
-                                ? `+${formatMoney(otherAdditions, otherAdditions * bcvRate, currencyMode)}`
-                                : formatMoney(otherAdditions, otherAdditions * bcvRate, currencyMode)}
+                              <MoneyStack
+                                usd={otherAdditions}
+                                ves={otherAdditions * bcvRate}
+                                mode={currencyMode}
+                                sign={otherAdditions > 0 ? '+' : ''}
+                              />
                             </span>
                           ) : (
                             <span className="text-slate-500 dark:text-slate-400">
-                              {formatMoney(0, 0, currencyMode)}
+                              <MoneyStack usd={0} ves={0} mode={currencyMode} />
                             </span>
                           )}
                         </td>
 
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold text-slate-900 dark:text-white text-xs whitespace-nowrap">
-                          {formatMoney(row.tco_usd, row.tco_ves, currencyMode)}
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold text-slate-900 dark:text-white text-xs">
+                          <MoneyStack usd={row.tco_usd} ves={row.tco_ves} mode={currencyMode} />
                         </td>
 
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200 text-xs whitespace-nowrap">
                           {row.status === 'valid'
-                            ? `${Number(row.overall_score || 0).toFixed(1)}/100`
+                            ? `${safeNumber(row.overall_score, 0).toFixed(1)}/100`
                             : '—'}
                         </td>
 
@@ -1206,7 +1225,9 @@ export function FeasibilityReport({
               {forensicRows.map((row) => {
                 const isSelected = activeForensicProposal?.proposal_id === row.proposal_id;
                 const validRank = validRankById[row.proposal_id] || null;
-                const ext = cleanText(row.source_format) || getExt(row.filename || '');
+                const ext = (cleanText(row.source_format) || getExt(row.filename || ''))
+                  .toLowerCase()
+                  .replace(/^\./, '');
                 const fmtBadge = MULTIMODAL_BADGE[ext] || {
                   label: ext.toUpperCase() || 'DOC',
                   cls: 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200',

@@ -13,16 +13,23 @@ export function ProposalEvidenceDrawer({
 }) {
   useEffect(() => {
     if (!proposal) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [proposal, onClose]);
 
   if (!proposal) return null;
 
-  const ext = cleanText(proposal.source_format) || getExt(proposal.filename || '');
+  const ext = (cleanText(proposal.source_format) || getExt(proposal.filename || ''))
+    .toLowerCase()
+    .replace(/^\./, '');
   const fmtMeta = MULTIMODAL_BADGE[ext] || {
     label: ext.toUpperCase() || 'DOC',
     hint: 'Documento',
@@ -60,7 +67,7 @@ export function ProposalEvidenceDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-6">
           <ProposalEvidenceContent
             proposal={proposal}
             evaluationId={evaluationId}

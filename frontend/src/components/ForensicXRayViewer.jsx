@@ -10,6 +10,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { fetchProposalPreviewBlobUrl, fetchProposalXray } from '../api';
+import { cleanText } from '../utils/format';
 
 export function ForensicXRayViewer({ evaluationId, proposal }) {
   const [xrayActive, setXrayActive] = useState(false);
@@ -124,9 +125,10 @@ export function ForensicXRayViewer({ evaluationId, proposal }) {
 
           <button
             type="button"
+            disabled={xrayData && !xrayData.preview_available}
             onClick={() => setXrayActive((v) => !v)}
             aria-pressed={xrayActive}
-            className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-bold transition shadow-sm ${
+            className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-bold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
               xrayActive
                 ? 'bg-rose-600 hover:bg-rose-700 text-white'
                 : 'bg-indigo-600 hover:bg-indigo-700 text-white'
@@ -155,11 +157,11 @@ export function ForensicXRayViewer({ evaluationId, proposal }) {
         </div>
       ) : previewUrl ? (
         <div className="space-y-3">
-          <div className="relative rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white select-none">
+          <div className="relative rounded-xl border border-slate-300 dark:border-slate-700 bg-white select-none">
             <img
               src={previewUrl}
               alt={`Documento original ${proposal.filename || proposalId}`}
-              className={`w-full h-auto block transition duration-300 ${
+              className={`w-full h-auto block rounded-xl transition duration-300 ${
                 xrayActive ? 'brightness-75 contrast-125' : ''
               }`}
             />
@@ -191,65 +193,83 @@ export function ForensicXRayViewer({ evaluationId, proposal }) {
                   </svg>
                 )}
 
-                {/* Cajas de Prompt Injection Oculto (Rojo Pulsante) */}
-                {overlays.injections.map((inj) => (
-                  <div
-                    key={inj.id}
-                    style={{
-                      left: `${inj.rect.x}%`,
-                      top: `${inj.rect.y}%`,
-                      width: `${inj.rect.w}%`,
-                      height: `${inj.rect.h}%`,
-                    }}
-                    className="absolute border-2 border-rose-500 bg-rose-600/25 rounded-md shadow-lg animate-pulse"
-                  >
-                    <div className="absolute -top-7 left-0 max-w-md px-2 py-0.5 rounded bg-rose-700 text-white text-xs font-bold shadow whitespace-nowrap flex items-center gap-1">
-                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                      <span>{inj.label}</span>
+                {/* Cajas de Prompt Injection Oculto */}
+                {overlays.injections.map((inj) => {
+                  const tagY = inj.rect.y < 10 ? 'top-full mt-1' : '-top-7';
+                  const tagX = inj.rect.x > 60 ? 'right-0' : 'left-0';
+                  return (
+                    <div
+                      key={inj.id}
+                      style={{
+                        left: `${inj.rect.x}%`,
+                        top: `${inj.rect.y}%`,
+                        width: `${inj.rect.w}%`,
+                        height: `${inj.rect.h}%`,
+                      }}
+                      className="absolute border-2 border-rose-600 bg-rose-600/20 rounded-md shadow-lg"
+                    >
+                      <div
+                        className={`absolute ${tagY} ${tagX} max-w-md px-2 py-0.5 rounded bg-rose-700 text-white text-xs font-bold shadow whitespace-nowrap flex items-center gap-1`}
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                        <span>{cleanText(inj.label, 'Prompt Injection')}</span>
+                      </div>
+                      <div className="p-1.5 text-xs font-mono font-bold text-white bg-rose-900/95 rounded m-0.5 line-clamp-2 overflow-hidden max-h-full">
+                        {cleanText(inj.snippet)}
+                      </div>
                     </div>
-                    <div className="p-1.5 text-xs font-mono font-bold text-white bg-rose-900/90 rounded m-0.5 line-clamp-2">
-                      {inj.snippet}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {/* Cajas de Conflicto Hardware / Eléctrico (Ámbar/Rojo) */}
-                {overlays.conflicts.map((conf) => (
-                  <div
-                    key={conf.id}
-                    style={{
-                      left: `${conf.rect.x}%`,
-                      top: `${conf.rect.y}%`,
-                      width: `${conf.rect.w}%`,
-                      height: `${conf.rect.h}%`,
-                    }}
-                    className="absolute border-2 border-amber-500 bg-amber-500/25 rounded shadow"
-                  >
-                    <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-amber-600 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 shadow">
-                      <Zap className="w-3 h-3" />
-                      {conf.label}
-                    </span>
-                  </div>
-                ))}
+                {overlays.conflicts.map((conf) => {
+                  const tagY = conf.rect.y < 10 ? 'top-full mt-1' : '-top-6';
+                  const tagX = conf.rect.x > 60 ? 'right-0' : 'left-0';
+                  return (
+                    <div
+                      key={conf.id}
+                      style={{
+                        left: `${conf.rect.x}%`,
+                        top: `${conf.rect.y}%`,
+                        width: `${conf.rect.w}%`,
+                        height: `${conf.rect.h}%`,
+                      }}
+                      className="absolute border-2 border-amber-500 bg-amber-500/25 rounded shadow"
+                    >
+                      <span
+                        className={`absolute ${tagY} ${tagX} px-1.5 py-0.5 rounded bg-amber-800 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 shadow`}
+                      >
+                        <Zap className="w-3 h-3" />
+                        {cleanText(conf.label, 'Conflicto técnico')}
+                      </span>
+                    </div>
+                  );
+                })}
 
                 {/* Cajas de Error Aritmético */}
-                {overlays.arithmetic.map((ar) => (
-                  <div
-                    key={ar.id}
-                    style={{
-                      left: `${ar.rect.x}%`,
-                      top: `${ar.rect.y}%`,
-                      width: `${ar.rect.w}%`,
-                      height: `${ar.rect.h}%`,
-                    }}
-                    className="absolute border-2 border-rose-500 bg-rose-500/20 rounded"
-                  >
-                    <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-rose-700 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 shadow">
-                      <Calculator className="w-3 h-3" />
-                      {ar.label}
-                    </span>
-                  </div>
-                ))}
+                {overlays.arithmetic.map((ar) => {
+                  const tagY = ar.rect.y < 10 ? 'top-full mt-1' : '-top-6';
+                  const tagX = ar.rect.x > 60 ? 'right-0' : 'left-0';
+                  return (
+                    <div
+                      key={ar.id}
+                      style={{
+                        left: `${ar.rect.x}%`,
+                        top: `${ar.rect.y}%`,
+                        width: `${ar.rect.w}%`,
+                        height: `${ar.rect.h}%`,
+                      }}
+                      className="absolute border-2 border-rose-500 bg-rose-500/20 rounded"
+                    >
+                      <span
+                        className={`absolute ${tagY} ${tagX} px-1.5 py-0.5 rounded bg-rose-700 text-white text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 shadow`}
+                      >
+                        <Calculator className="w-3 h-3" />
+                        {cleanText(ar.label, 'Error aritmético')}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

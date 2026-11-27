@@ -187,7 +187,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">
               Directorio y Antecedentes de Proveedores
             </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               {providers.length} proveedor(es) registrados · Historial de cumplimiento y alertas de riesgo
             </p>
           </div>
@@ -269,10 +269,24 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
           ))}
         </div>
       ) : filteredProviders.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-600 dark:text-slate-400">
-          {providers.length === 0
-            ? 'Los proveedores se registran automáticamente al completar cada evaluación.'
-            : 'Ningún proveedor coincide con el filtro o búsqueda actual.'}
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-600 dark:text-slate-400 space-y-3">
+          <p>
+            {providers.length === 0
+              ? 'Los proveedores se registran automáticamente al completar cada evaluación.'
+              : 'Ningún proveedor coincide con el filtro o búsqueda actual.'}
+          </p>
+          {providers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -396,10 +410,11 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="prov-new-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Nombre / Razón Social *
                 </label>
                 <input
+                  id="prov-new-name"
                   type="text"
                   required
                   value={newForm.name}
@@ -410,10 +425,11 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="prov-new-rif" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     RIF
                   </label>
                   <input
+                    id="prov-new-rif"
                     type="text"
                     value={newForm.rif}
                     onChange={(e) => setNewForm({ ...newForm, rif: e.target.value })}
@@ -422,10 +438,11 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="prov-new-city" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Ubicación
                   </label>
                   <input
+                    id="prov-new-city"
                     type="text"
                     value={newForm.city}
                     onChange={(e) => setNewForm({ ...newForm, city: e.target.value })}
@@ -435,10 +452,11 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="prov-new-contact" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Contacto (cifrado AES-256-GCM)
                 </label>
                 <input
+                  id="prov-new-contact"
                   type="text"
                   value={newForm.contact}
                   onChange={(e) => setNewForm({ ...newForm, contact: e.target.value })}
@@ -455,14 +473,14 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="h-10 px-4 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  className="h-10 px-4 rounded-lg text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                  className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
                 >
                   {creating ? 'Guardando...' : 'Guardar Proveedor'}
                 </button>
@@ -542,6 +560,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <input
                             type="text"
+                            aria-label="Nombre o razón social"
                             value={editForm.name}
                             onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                             placeholder="Nombre"
@@ -549,6 +568,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                           />
                           <input
                             type="text"
+                            aria-label="RIF del proveedor"
                             value={editForm.rif}
                             onChange={(e) => setEditForm({ ...editForm, rif: e.target.value })}
                             placeholder="RIF"
@@ -556,6 +576,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                           />
                           <input
                             type="text"
+                            aria-label="Ubicación del proveedor"
                             value={editForm.city}
                             onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
                             placeholder="Ubicación"
@@ -563,6 +584,7 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                           />
                           <input
                             type="text"
+                            aria-label="Contacto del proveedor"
                             value={editForm.contact}
                             onChange={(e) => setEditForm({ ...editForm, contact: e.target.value })}
                             placeholder="Contacto"
@@ -601,8 +623,8 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                         <div>
                           <span className="text-slate-600 dark:text-slate-400">Participaciones: </span>
                           <strong className="text-slate-900 dark:text-white tabular-nums">
-                            {detail.total_participations} ({detail.valid_participations} válidas /{' '}
-                            {detail.discarded_participations} descartadas)
+                            {detail.total_participations ?? 0} ({detail.valid_participations ?? 0} válidas /{' '}
+                            {detail.discarded_participations ?? 0} descartadas)
                           </strong>
                         </div>
                       </div>
@@ -635,8 +657,8 @@ export function ProvidersPanel({ currentUser, onOpenEvaluation, onToast, onProvi
                                 <div className="font-bold text-sm text-slate-900 dark:text-white">
                                   {cleanText(h.project_name, h.project_id)}
                                 </div>
-                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                                  {h.proposal_id} · {formatDateTime(h.recorded_at)}
+                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                                  {cleanText(h.proposal_id, '—')} · {formatDateTime(h.recorded_at)}
                                 </div>
                               </div>
                               <div className="flex items-center gap-2">

@@ -185,6 +185,7 @@ export function LoginPage({ onSuccess, theme, onToggleTheme }) {
                   }}
                   placeholder="ej. evaluador@institucion.gob.ve"
                   aria-invalid={Boolean(fieldErrors.username)}
+                  aria-describedby={fieldErrors.username ? 'login-username-error' : undefined}
                   className={`w-full h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 transition ${
                     fieldErrors.username
                       ? 'border-rose-400 focus:ring-rose-500'
@@ -192,7 +193,7 @@ export function LoginPage({ onSuccess, theme, onToggleTheme }) {
                   }`}
                 />
                 {fieldErrors.username && (
-                  <p className="text-xs font-medium text-rose-700 dark:text-rose-300 mt-1">
+                  <p id="login-username-error" className="text-xs font-medium text-rose-700 dark:text-rose-300 mt-1">
                     {fieldErrors.username}
                   </p>
                 )}
@@ -219,6 +220,7 @@ export function LoginPage({ onSuccess, theme, onToggleTheme }) {
                     }}
                     placeholder="••••••••••••"
                     aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                     className={`w-full h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border pl-3.5 pr-10 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 transition ${
                       fieldErrors.password
                         ? 'border-rose-400 focus:ring-rose-500'
@@ -235,7 +237,7 @@ export function LoginPage({ onSuccess, theme, onToggleTheme }) {
                   </button>
                 </div>
                 {fieldErrors.password && (
-                  <p className="text-xs font-medium text-rose-700 dark:text-rose-300 mt-1">
+                  <p id="login-password-error" className="text-xs font-medium text-rose-700 dark:text-rose-300 mt-1">
                     {fieldErrors.password}
                   </p>
                 )}

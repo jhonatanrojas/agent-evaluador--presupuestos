@@ -10,11 +10,11 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
   const findings = collusion.findings || [];
   const hasRisk = findings.length > 0;
 
-  // Posicionar nodos en círculo dentro del SVG (360 x 210)
-  const cx = 180;
-  const cy = 105;
-  const rx = 128;
-  const ry = 72;
+  // Posicionar nodos en círculo dentro del SVG (440 x 240)
+  const cx = 220;
+  const cy = 115;
+  const rx = 148;
+  const ry = 76;
   const posById = {};
   nodes.forEach((n, idx) => {
     const angle = (2 * Math.PI * idx) / Math.max(1, nodes.length) - Math.PI / 2;
@@ -72,13 +72,18 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           {/* Grafo SVG de vínculos */}
           <div className="lg:col-span-6 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3">
-            <svg viewBox="0 0 360 210" className="w-full h-52" role="img" aria-label="Grafo de metadatos entre proveedores">
+            <svg viewBox="0 0 440 240" className="w-full h-56" role="img" aria-label="Grafo de metadatos entre proveedores">
               {edges.map((ed, i) => {
                 const a = posById[ed.source];
                 const b = posById[ed.target];
                 if (!a || !b) return null;
-                const mx = (a.x + b.x) / 2;
-                const my = (a.y + b.y) / 2;
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const len = Math.hypot(dx, dy) || 1;
+                const offset = ((i % 3) - 1) * 14;
+                const mx = (a.x + b.x) / 2 + (-dy / len) * offset;
+                const my = (a.y + b.y) / 2 + (dx / len) * offset;
+                const edgeText = cleanText(ed.label, 'Vínculo').slice(0, 16);
                 return (
                   <g key={i}>
                     <line
@@ -91,13 +96,13 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
                       strokeDasharray="4 3"
                     />
                     <rect
-                      x={mx - 42}
+                      x={mx - 46}
                       y={my - 8}
-                      width="84"
-                      height="15"
+                      width="92"
+                      height="16"
                       rx="4"
-                      fill="#0f172a"
-                      fillOpacity="0.88"
+                      className="fill-white stroke-slate-300 dark:fill-slate-900 dark:stroke-slate-700"
+                      strokeWidth="1"
                     />
                     <text
                       x={mx}
@@ -105,9 +110,9 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
                       textAnchor="middle"
                       fontSize="7"
                       fontWeight="bold"
-                      fill="#ffffff"
+                      className="fill-slate-900 dark:fill-slate-100"
                     >
-                      {ed.label.slice(0, 20)}
+                      {edgeText}
                     </text>
                   </g>
                 );
@@ -134,7 +139,7 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
                       fontWeight="bold"
                       fill={n.flagged ? '#9f1239' : '#065f46'}
                     >
-                      {(n.format || 'DOC').toUpperCase()}
+                      {cleanText(n.format, 'DOC').toUpperCase()}
                     </text>
                     <text
                       x={pos.x}
@@ -176,17 +181,17 @@ export function CollusionGraphCard({ collusion, onInspectProposal }) {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 font-bold">
-                    <span>{f.signal}</span>
+                    <span>{cleanText(f.signal, 'Señal de alerta')}</span>
                     <span className="uppercase">{f.severity === 'high' ? 'Riesgo Alto' : 'Riesgo Medio'}</span>
                   </div>
-                  <p className="leading-relaxed">{f.detail}</p>
+                  <p className="leading-relaxed">{cleanText(f.detail)}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     {(f.proposals || []).map((pid) => (
                       <button
                         key={pid}
                         type="button"
                         onClick={() => onInspectProposal?.(pid)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-current/20 font-mono font-semibold hover:underline"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 font-mono font-semibold hover:underline"
                       >
                         <Search className="w-3 h-3" />
                         {pid}

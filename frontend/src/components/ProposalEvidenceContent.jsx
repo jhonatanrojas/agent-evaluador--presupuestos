@@ -19,6 +19,7 @@ import {
   formatMoney,
   formatUsd,
   formatVes,
+  safeNumber,
 } from '../utils/format';
 import { ForensicXRayViewer } from './ForensicXRayViewer';
 
@@ -46,7 +47,8 @@ export function ProposalEvidenceContent({
   const hiddenSegments = injection.hidden_text_segments || [];
   const findings = injection.findings || [];
 
-  const declaredVes = (proposal.declared_total_usd || 0) * (bcvRate || 50);
+  const safeRate = Math.max(0.01, safeNumber(bcvRate, 50));
+  const declaredVes = safeNumber(proposal.declared_total_usd, 0) * safeRate;
   const acct = computeAccountingBreakdown(proposal);
 
   return (
@@ -72,7 +74,7 @@ export function ProposalEvidenceContent({
             {cleanText(proposal.provider_name, proposal.proposal_id)}
           </h4>
           <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
-            {proposal.filename || proposal.proposal_id} · RIF: {rif} · {city}
+            {cleanText(proposal.filename, proposal.proposal_id)} · RIF: {rif} · {city}
           </p>
         </div>
       </div>
@@ -84,10 +86,21 @@ export function ProposalEvidenceContent({
             Monto Declarado
           </div>
           <div className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-            {formatMoney(acct.declared, declaredVes, currencyMode)}
+            {currencyMode === 'ves' ? (
+              <span className="whitespace-nowrap">{formatVes(declaredVes)}</span>
+            ) : currencyMode === 'dual' ? (
+              <div className="flex flex-col leading-tight">
+                <span className="whitespace-nowrap">{formatUsd(acct.declared)}</span>
+                <span className="text-xs font-normal text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
+                  {formatVes(declaredVes)}
+                </span>
+              </div>
+            ) : (
+              <span className="whitespace-nowrap">{formatUsd(acct.declared)}</span>
+            )}
           </div>
           {acct.includedLogistics > 0 && (
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
               Incluye {formatUsd(acct.includedLogistics)} logística
             </div>
           )}
@@ -106,9 +119,26 @@ export function ProposalEvidenceContent({
                 : 'text-slate-700 dark:text-slate-300'
             }`}
           >
-            {acct.netDelta > 0 ? `+${formatUsd(acct.netDelta)}` : formatUsd(acct.netDelta)}
+            {currencyMode === 'ves' ? (
+              <span className="whitespace-nowrap">
+                {acct.netDelta > 0 ? `+${formatVes(acct.netDelta * safeRate)}` : formatVes(acct.netDelta * safeRate)}
+              </span>
+            ) : currencyMode === 'dual' ? (
+              <div className="flex flex-col leading-tight">
+                <span className="whitespace-nowrap">
+                  {acct.netDelta > 0 ? `+${formatUsd(acct.netDelta)}` : formatUsd(acct.netDelta)}
+                </span>
+                <span className="text-xs font-normal text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">
+                  {acct.netDelta > 0 ? `+${formatVes(acct.netDelta * safeRate)}` : formatVes(acct.netDelta * safeRate)}
+                </span>
+              </div>
+            ) : (
+              <span className="whitespace-nowrap">
+                {acct.netDelta > 0 ? `+${formatUsd(acct.netDelta)}` : formatUsd(acct.netDelta)}
+              </span>
+            )}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             Fletes {formatUsd(acct.unincludedFreight)} · Rec./IVA {formatUsd(acct.additionalRecTax)}
           </div>
         </div>
@@ -118,7 +148,18 @@ export function ProposalEvidenceContent({
             Costo Total Real (TCO)
           </div>
           <div className="text-base font-extrabold font-mono tabular-nums text-emerald-800 dark:text-emerald-300 mt-1">
-            {formatMoney(proposal.tco_usd, proposal.tco_ves, currencyMode)}
+            {currencyMode === 'ves' ? (
+              <span className="whitespace-nowrap">{formatVes(proposal.tco_ves)}</span>
+            ) : currencyMode === 'dual' ? (
+              <div className="flex flex-col leading-tight">
+                <span className="whitespace-nowrap">{formatUsd(proposal.tco_usd)}</span>
+                <span className="text-xs font-semibold text-emerald-700/80 dark:text-emerald-300/80 whitespace-nowrap mt-0.5">
+                  {formatVes(proposal.tco_ves)}
+                </span>
+              </div>
+            ) : (
+              <span className="whitespace-nowrap">{formatUsd(proposal.tco_usd)}</span>
+            )}
           </div>
         </div>
       </div>
@@ -262,7 +303,7 @@ export function ProposalEvidenceContent({
                         </div>
                       )}
                     </td>
-                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">{it.quantity}</td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">{safeNumber(it.quantity, 0)}</td>
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums">
                       {formatUsd(it.unit_price)}
                     </td>
@@ -293,7 +334,7 @@ export function ProposalEvidenceContent({
         {arithmetic.line_errors?.length > 0 && (
           <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-900 dark:text-rose-100 space-y-1">
             {arithmetic.line_errors.map((err, i) => (
-              <div key={i}>• {err}</div>
+              <div key={i}>• {cleanText(err)}</div>
             ))}
           </div>
         )}
@@ -306,21 +347,28 @@ export function ProposalEvidenceContent({
         </h5>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {(proposal.steps || []).map((s, idx) => {
-            const usd = Number(s.amount_usd || 0);
-            const ves = usd * (bcvRate || 50);
+            const usd = safeNumber(s.amount_usd, 0);
+            const ves = usd * safeRate;
             return (
               <div
                 key={idx}
                 className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
               >
-                <span className="text-slate-700 dark:text-slate-300">{cleanText(s.concept)}</span>
-                <span className="font-mono tabular-nums font-semibold text-emerald-800 dark:text-emerald-300 shrink-0 text-right">
-                  {currencyMode === 'ves'
-                    ? formatVes(ves)
-                    : currencyMode === 'dual'
-                    ? `${formatUsd(usd)} · ${formatVes(ves)}`
-                    : formatUsd(usd)}
-                </span>
+                <span className="text-slate-700 dark:text-slate-300 min-w-0 break-words">{cleanText(s.concept)}</span>
+                <div className="font-mono tabular-nums font-semibold text-emerald-800 dark:text-emerald-300 shrink-0 text-right">
+                  {currencyMode === 'ves' ? (
+                    <span className="whitespace-nowrap">{formatVes(ves)}</span>
+                  ) : currencyMode === 'dual' ? (
+                    <div className="flex flex-col leading-tight">
+                      <span className="whitespace-nowrap">{formatUsd(usd)}</span>
+                      <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {formatVes(ves)}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="whitespace-nowrap">{formatUsd(usd)}</span>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -398,7 +446,7 @@ export function ProposalEvidenceContent({
           {hardware.issues?.length > 0 && (
             <div className="pt-1 text-xs text-rose-800 dark:text-rose-200 space-y-0.5">
               {hardware.issues.map((iss, idx) => (
-                <div key={idx}>• {iss}</div>
+                <div key={idx}>• {cleanText(iss)}</div>
               ))}
             </div>
           )}
@@ -428,20 +476,31 @@ export function ProposalEvidenceContent({
                 {PROTECTION_META[proposal.protection_type] || PROTECTION_META.unknown}
               </dd>
             </div>
-            {(power.estimated_pc_watts > 0 || power.detected_psu_watts || power.detected_ups_va) && (
+            {(safeNumber(power.estimated_pc_watts, 0) > 0 ||
+              safeNumber(power.detected_psu_watts, 0) > 0 ||
+              safeNumber(power.detected_ups_va, 0) > 0) && (
               <>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-600 dark:text-slate-400">Consumo / Fuente:</dt>
                   <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
-                    {power.estimated_pc_watts ? `${power.estimated_pc_watts}W est.` : 'N/D'} /{' '}
-                    {power.detected_psu_watts ? `${power.detected_psu_watts}W` : 'N/D'}
+                    {safeNumber(power.estimated_pc_watts, 0) > 0
+                      ? `${safeNumber(power.estimated_pc_watts, 0)}W est.`
+                      : 'N/D'}{' '}
+                    /{' '}
+                    {safeNumber(power.detected_psu_watts, 0) > 0
+                      ? `${safeNumber(power.detected_psu_watts, 0)}W`
+                      : 'N/D'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-600 dark:text-slate-400">UPS / AVR:</dt>
                   <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
-                    {power.detected_ups_va ? `${power.detected_ups_va} VA` : 'N/D'}
-                    {power.detected_ups_watts ? ` (${power.detected_ups_watts}W)` : ''}
+                    {safeNumber(power.detected_ups_va, 0) > 0
+                      ? `${safeNumber(power.detected_ups_va, 0)} VA`
+                      : 'N/D'}
+                    {safeNumber(power.detected_ups_watts, 0) > 0
+                      ? ` (${safeNumber(power.detected_ups_watts, 0)}W)`
+                      : ''}
                   </dd>
                 </div>
               </>
@@ -458,7 +517,7 @@ export function ProposalEvidenceContent({
           {power.issues?.length > 0 && (
             <div className="pt-1 text-xs text-rose-800 dark:text-rose-200 space-y-0.5">
               {power.issues.map((iss, idx) => (
-                <div key={idx}>• {iss}</div>
+                <div key={idx}>• {cleanText(iss)}</div>
               ))}
             </div>
           )}
@@ -488,14 +547,18 @@ export function ProposalEvidenceContent({
         ) : (
           <div className="space-y-2">
             {marketRefs.map((m, idx) => {
-              const refNum = m.market_reference_usd != null ? Number(m.market_reference_usd) : null;
-              const propNum = Number(m.proposed_unit_price_usd || 0);
+              const refParsed = Number(m.market_reference_usd);
+              const refNum = m.market_reference_usd != null && Number.isFinite(refParsed) ? refParsed : null;
+              const propNum = safeNumber(m.proposed_unit_price_usd, 0);
+              const rawBrecha = m.brecha_pct != null ? Number(m.brecha_pct) : null;
               const brechaNum =
-                m.brecha_pct != null
-                  ? Number(m.brecha_pct)
-                  : refNum && refNum > 0
+                rawBrecha != null && Number.isFinite(rawBrecha)
+                  ? rawBrecha
+                  : refNum != null && refNum > 0
                   ? ((propNum - refNum) / refNum) * 100
                   : null;
+              const ratioParsed = m.overprice_ratio != null ? Number(m.overprice_ratio) : null;
+              const ratioNum = ratioParsed != null && Number.isFinite(ratioParsed) ? ratioParsed : null;
               const mode = m.source_mode || (m.from_cache ? 'cache' : 'fallback');
               const modeMeta =
                 mode === 'web_live'
@@ -544,7 +607,11 @@ export function ProposalEvidenceContent({
                           {refNum != null ? formatUsd(refNum) : 'N/D'}
                         </strong>
                       </span>
-                      {m.min_usd != null && m.max_usd != null && Number(m.min_usd) !== Number(m.max_usd) && (
+                      {m.min_usd != null &&
+                        m.max_usd != null &&
+                        Number.isFinite(Number(m.min_usd)) &&
+                        Number.isFinite(Number(m.max_usd)) &&
+                        Number(m.min_usd) !== Number(m.max_usd) && (
                         <span className="font-mono text-slate-500 dark:text-slate-400">
                           (Rango {formatUsd(m.min_usd)}–{formatUsd(m.max_usd)})
                         </span>
@@ -562,8 +629,8 @@ export function ProposalEvidenceContent({
                           · Brecha {brechaNum >= 0 ? `+${brechaNum.toFixed(1)}%` : `${brechaNum.toFixed(1)}%`}
                         </span>
                       )}
-                      {m.overprice_ratio != null && (
-                        <span className="font-mono">({Number(m.overprice_ratio).toFixed(2)}x)</span>
+                      {ratioNum != null && (
+                        <span className="font-mono">({ratioNum.toFixed(2)}x)</span>
                       )}
                     </div>
                     {m.sources?.length > 0 && (
