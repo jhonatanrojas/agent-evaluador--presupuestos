@@ -1058,59 +1058,23 @@ async def get_bcv_rate() -> dict[str, Any]:
 async def download_report_salida_json(request: Request, evaluation_id: str) -> Response:
     resolve_request_user(request, require_auth=True)
     from pathlib import Path
-    from app.services.batch_runner import (
-        RETO_OFICIAL,
-        get_git_commit_sha,
-        get_gitlab_repo_path,
-        validate_salida_payload,
-    )
+    from app.services.batch_runner import build_salida_json_from_report
 
     mgr = _manager(request)
     job = mgr.jobs.get(evaluation_id)
-    if job is None:
+    try:
+        report = mgr.get_report(evaluation_id)
+    except KeyError:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
-    report = mgr.get_report(evaluation_id)
     if report is None:
-        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+        if job is not None:
+            raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
 
     repo_dir = Path(__file__).resolve().parents[3]
-    try:
-        commit_sha = get_git_commit_sha(repo_dir)
-    except Exception:
-        commit_sha = "0" * 40
-    try:
-        repositorio = get_gitlab_repo_path(repo_dir)
-    except Exception:
-        repositorio = "hackathon-ia/propuesta_servicios"
-
-    inicio = report.get("started_at") or job.created_at
-    fin = report.get("finished_at") or job.finished_at or report.get("generated_at") or inicio
-    table = report.get("comparative_table", [])
-    ts_map = {
-        item["archivo"]: item["hora"]
-        for item in (report.get("processed_timestamps") or [])
-        if isinstance(item, dict) and item.get("archivo") and item.get("hora")
-    }
-    procesados = [
-        {
-            "archivo": row.get("filename") or f"{row['proposal_id']}.pdf",
-            "hora": max(inicio, ts_map.get(row.get("filename"), fin)),
-        }
-        for row in table
-    ]
-    if procesados:
-        fin = max([fin, *(p["hora"] for p in procesados)])
-
-    salida = {
-        "reto": RETO_OFICIAL,
-        "repositorio": repositorio,
-        "commit": commit_sha,
-        "inicio": inicio,
-        "fin": fin,
-        "procesados": procesados,
-        "ranking": [row["proposal_id"] for row in table],
-    }
-    errors = validate_salida_payload(salida)
+    salida, errors = build_salida_json_from_report(
+        report, job=job, repo_dir=repo_dir
+    )
     if errors:
         raise HTTPException(
             status_code=500,

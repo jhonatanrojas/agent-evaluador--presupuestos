@@ -119,11 +119,19 @@ def create_app(
         effective_cfg = resolve_effective_openrouter_config(db, settings)
         effective_client = build_openrouter_client_from_config(effective_cfg, settings)
 
+    repo_root = Path(__file__).resolve().parents[2]
+    auto_salida_path = (
+        repo_root / "salida.json"
+        if vault is None and db_path is None and (repo_root / ".git").exists()
+        else None
+    )
+
     application.state.jwt_secret = resolve_jwt_secret(settings)
     application.state.evaluation_manager = EvaluationManager(
         vault=effective_vault,
         openrouter_client=effective_client,
         db=db,
+        auto_write_salida_path=auto_salida_path,
     )
     application.state.rag_chat = DocumentRagChat(openrouter_client=effective_client)
 

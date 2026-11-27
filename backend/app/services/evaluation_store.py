@@ -108,12 +108,16 @@ class EvaluationManager:
         vault: VaultService,
         openrouter_client: OpenRouterClient | None = None,
         db: PlatformDatabase | None = None,
+        auto_write_salida_path: Path | None = None,
     ) -> None:
         self.vault = vault
         self.openrouter_client = openrouter_client
         self.db = db or PlatformDatabase(
             db_path=vault.storage_dir.parent / "app.db",
             vault=vault,
+        )
+        self.auto_write_salida_path = (
+            Path(auto_write_salida_path) if auto_write_salida_path is not None else None
         )
         self.ingestor = MultimodalIngestor(
             vault=vault, openrouter_client=openrouter_client
@@ -503,15 +507,29 @@ class EvaluationManager:
 
     def get_report(self, evaluation_id: str) -> dict[str, Any] | None:
         job = self.jobs.get(evaluation_id)
-        if job is None:
-            raise KeyError(f"Evaluación no encontrada: {evaluation_id}")
-        if job._report_cache is not None:
-            return job._report_cache
-        if job.report_vault_path:
-            raw = self.vault.load_encrypted_file(job.report_vault_path)
-            job._report_cache = json.loads(raw.decode("utf-8"))
-            return job._report_cache
-        return None
+        if job is not None:
+            if job._report_cache is not None:
+                return job._report_cache
+            if job.report_vault_path:
+                raw = self.vault.load_encrypted_file(job.report_vault_path)
+                job._report_cache = json.loads(raw.decode("utf-8"))
+                return job._report_cache
+            return None
+
+        # Fallback a SQLite para informes persistidos cuando el job ya no está en memoria
+        from sqlalchemy import select
+        from app.db.database import EvaluationRow
+
+        with self.db.session() as ses:
+            row = ses.scalar(
+                select(EvaluationRow).where(EvaluationRow.id == evaluation_id)
+            )
+            if row is None:
+                raise KeyError(f"Evaluación no encontrada: {evaluation_id}")
+            if not row.report_vault_path:
+                return None
+            raw = self.vault.load_encrypted_file(row.report_vault_path)
+            return json.loads(raw.decode("utf-8"))
 
     def get_proposal_raw_file(
         self, evaluation_id: str, proposal_id: str
@@ -728,6 +746,33 @@ class EvaluationManager:
                 agent_states_by_id=agent_states_by_id,
             )
             report["markdown_report"] = export_report_markdown(report)
+
+            if self.auto_write_salida_path is not None:
+                from app.services.batch_runner import build_salida_json_from_report
+
+                salida_payload, salida_errors = build_salida_json_from_report(
+                    report,
+                    job=job,
+                    repo_dir=self.auto_write_salida_path.parent,
+                )
+                if not salida_errors:
+                    out_path = Path(self.auto_write_salida_path)
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_out = out_path.with_suffix(out_path.suffix + ".tmp")
+                    tmp_out.write_text(
+                        json.dumps(salida_payload, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    tmp_out.replace(out_path)
+                    report["salida_json_auto_saved"] = True
+                    self._emit_event(
+                        job,
+                        event_type="trace",
+                        stage="export",
+                        level="success",
+                        message=f"Archivo salida.json exportado automáticamente en '{out_path.name}'.",
+                        progress_pct=98,
+                    )
 
             blob = self.vault.store_encrypted_file(
                 data=json.dumps(report, ensure_ascii=False).encode("utf-8"),

@@ -244,6 +244,70 @@ def validate_salida_payload(
     return errors
 
 
+def build_salida_json_from_report(
+    report: dict[str, Any],
+    *,
+    job: Any = None,
+    repo_dir: Path | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Construye y valida el payload oficial salida.json a partir de un informe web."""
+    effective_repo_dir = repo_dir or Path(__file__).resolve().parents[3]
+    try:
+        commit_sha = get_git_commit_sha(effective_repo_dir)
+    except Exception:
+        commit_sha = "0" * 40
+    try:
+        repositorio = get_gitlab_repo_path(effective_repo_dir)
+    except Exception:
+        repositorio = "hackathon-ia/propuesta_servicios"
+
+    inicio = (
+        report.get("started_at")
+        or (getattr(job, "created_at", None) if job is not None else None)
+        or report.get("generated_at")
+        or format_iso_caracas(now_caracas())
+    )
+    fin = (
+        report.get("finished_at")
+        or (getattr(job, "finished_at", None) if job is not None else None)
+        or report.get("generated_at")
+        or inicio
+    )
+    table = report.get("comparative_table", [])
+    ts_map = {
+        item["archivo"]: item["hora"]
+        for item in (report.get("processed_timestamps") or [])
+        if isinstance(item, dict) and item.get("archivo") and item.get("hora")
+    }
+
+    def _iso_key(val: str) -> datetime:
+        try:
+            return datetime.fromisoformat(val)
+        except ValueError:
+            return now_caracas()
+
+    procesados = [
+        {
+            "archivo": row.get("filename") or f"{row['proposal_id']}.pdf",
+            "hora": max(inicio, ts_map.get(row.get("filename"), fin), key=_iso_key),
+        }
+        for row in table
+    ]
+    if procesados:
+        fin = max([fin, *(p["hora"] for p in procesados)], key=_iso_key)
+
+    salida: dict[str, Any] = {
+        "reto": RETO_OFICIAL,
+        "repositorio": repositorio,
+        "commit": commit_sha,
+        "inicio": inicio,
+        "fin": fin,
+        "procesados": procesados,
+        "ranking": [row["proposal_id"] for row in table],
+    }
+    return salida, validate_salida_payload(salida)
+
+
 @dataclass(frozen=True)
 class BatchRunResult:
     """Resultado completo de una ejecución de modo lote."""

@@ -296,3 +296,84 @@ async def test_ranker_warranty_years_student_weighting_transitive_tie_and_llm_re
     )
     fallback = await ranker.refine_valid_order_with_llm(valid_evs, None, bad_client)
     assert [e.proposal_id for e in fallback] == [e.proposal_id for e in valid_evs]
+
+
+def test_web_salida_json_endpoint_persisted_and_auto_write(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.services.batch_runner import validate_salida_payload
+
+    root_dir = Path(__file__).resolve().parent.parent
+    propuestas_dir = root_dir / "propuestas"
+
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    app = create_app(vault=vault, db_path=tmp_path / "app.db")
+    auto_salida = tmp_path / "salida.json"
+    app.state.evaluation_manager.auto_write_salida_path = auto_salida
+
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"username": "evaluador", "password": "Evaluador2026!"},
+    )
+    assert login_res.status_code == 200, login_res.text
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    run_res = client.post(
+        "/api/v1/evaluations/run",
+        headers=headers,
+        data={
+            "project_name": "Web Salida Auto",
+            "location": "La Hoyada, Caracas",
+            "bcv_rate_usd_ves": "50.00",
+            "enable_live_web": "false",
+        },
+        files=[
+            (
+                "proposals",
+                (
+                    "Propuesta_923_Grupo_Digital_Miranda_CA.pdf",
+                    (propuestas_dir / "Propuesta_923_Grupo_Digital_Miranda_CA.pdf").read_bytes(),
+                    "application/pdf",
+                ),
+            ),
+            (
+                "proposals",
+                (
+                    "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
+                    (propuestas_dir / "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf").read_bytes(),
+                    "application/pdf",
+                ),
+            ),
+        ],
+    )
+    assert run_res.status_code == 202, run_res.text
+    eval_id = run_res.json()["evaluation_id"]
+
+    with client.stream(
+        "GET", f"/api/v1/evaluations/{eval_id}/stream", headers=headers
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        raw_sse = "".join(stream_resp.iter_text())
+    assert "event: complete" in raw_sse
+
+    # 1. Auto-escritura de salida.json al terminar evaluación web
+    assert auto_salida.is_file()
+    auto_payload = json.loads(auto_salida.read_text(encoding="utf-8"))
+    assert validate_salida_payload(auto_payload) == []
+    assert auto_payload["ranking"] == [
+        "Propuesta_923_Grupo_Digital_Miranda_CA",
+        "Propuesta_131_ReTech_Outlet_Venezuela_CA",
+    ]
+
+    # 2. Endpoint funciona incluso tras limpiar jobs en memoria (informe persistido en SQLite + vault)
+    app.state.evaluation_manager.jobs.clear()
+    dl_res = client.get(f"/api/v1/reports/{eval_id}/salida.json", headers=headers)
+    assert dl_res.status_code == 200, dl_res.text
+    dl_payload = dl_res.json()
+    assert validate_salida_payload(dl_payload) == []
+    assert dl_payload["ranking"] == auto_payload["ranking"]

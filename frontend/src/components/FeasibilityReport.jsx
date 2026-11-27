@@ -385,8 +385,20 @@ export function FeasibilityReport({
             </p>
           </div>
 
-          {/* SOLO 2 botones de acción arriba a la derecha */}
+          {/* Botones de acción arriba a la derecha */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {/* Botón directo salida.json oficial */}
+            <button
+              type="button"
+              onClick={() => handleExport(exportItems.find((i) => i.id === 'salida'))}
+              disabled={Boolean(exportingLabel)}
+              title="Descargar salida.json oficial"
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-emerald-500/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-sm font-semibold shadow-sm transition"
+            >
+              <FileJson className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+              <span>salida.json</span>
+            </button>
+
             {/* 1. Menú Desplegable Unificado Exportar */}
             <div className="relative" ref={exportMenuRef}>
               <button
