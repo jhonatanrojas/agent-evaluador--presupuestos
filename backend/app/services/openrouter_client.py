@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 from typing import Any
 
 import httpx
@@ -286,3 +287,75 @@ class OpenRouterClient:
                 f"Se esperaban {len(texts)} embeddings y se recibieron {len(vectors)}."
             )
         return vectors
+
+    async def test_connection(self, model: str | None = None) -> dict[str, Any]:
+        """Ejecuta una prueba ligera de conectividad y credenciales contra OpenRouter."""
+        target_model = (model or self.reasoning_model).strip() or self.reasoning_model
+        if not self.is_configured():
+            return {
+                "ok": False,
+                "model": target_model,
+                "latency_ms": 0,
+                "message": "No hay API key de OpenRouter configurada.",
+            }
+
+        payload: dict[str, Any] = {
+            "model": target_model,
+            "temperature": 0.0,
+            "max_tokens": 8,
+            "messages": [{"role": "user", "content": "Responde OK"}],
+        }
+        headers = self._build_headers()
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(
+                timeout=min(self.timeout_seconds, 15.0),
+                transport=self._transport,
+            ) as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+        except Exception as exc:
+            latency_ms = int(round((time.perf_counter() - t0) * 1000))
+            return {
+                "ok": False,
+                "model": target_model,
+                "latency_ms": latency_ms,
+                "message": f"Error de conexión hacia OpenRouter ({type(exc).__name__}).",
+            }
+
+        latency_ms = int(round((time.perf_counter() - t0) * 1000))
+        if response.status_code == 200:
+            data = response.json() if response.content else {}
+            if not (data.get("choices") or []):
+                return {
+                    "ok": False,
+                    "model": target_model,
+                    "latency_ms": latency_ms,
+                    "message": "OpenRouter respondió HTTP 200 sin choices válidos.",
+                }
+            return {
+                "ok": True,
+                "model": target_model,
+                "latency_ms": latency_ms,
+                "message": f"Conexión verificada correctamente con {target_model}.",
+            }
+
+        err_msg = f"OpenRouter respondió HTTP {response.status_code}."
+        try:
+            err_body = response.json()
+            detail = (err_body.get("error") or {}).get("message")
+            if detail:
+                err_msg = f"HTTP {response.status_code}: {str(detail)[:180]}"
+        except Exception:
+            pass
+        if response.status_code in {401, 403}:
+            err_msg = "API key rechazada por OpenRouter (HTTP 401/403). Verifica tu clave."
+        return {
+            "ok": False,
+            "model": target_model,
+            "latency_ms": latency_ms,
+            "message": err_msg,
+        }

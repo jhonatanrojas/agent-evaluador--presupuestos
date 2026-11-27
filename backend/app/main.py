@@ -88,18 +88,15 @@ def create_app(
             "Content-Security-Policy",
             "default-src 'self'; frame-ancestors 'none'; base-uri 'self'",
         )
-        if request.url.path.startswith("/api/v1/reports") or request.url.path.startswith(
-            "/api/v1/audit-logs"
+        if (
+            request.url.path.startswith("/api/v1/reports")
+            or request.url.path.startswith("/api/v1/audit-logs")
+            or request.url.path.startswith("/api/v1/settings")
         ):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     effective_vault = vault or _build_default_vault(settings)
-    effective_client = openrouter_client
-    if effective_client is None:
-        candidate = OpenRouterClient.from_settings(settings)
-        effective_client = candidate if candidate.is_configured() else None
-
     resolved_db = (
         Path(db_path)
         if db_path is not None
@@ -112,6 +109,16 @@ def create_app(
     db = PlatformDatabase(db_path=resolved_db, vault=effective_vault)
     seed_default_users(db)
 
+    from app.services.openrouter_settings import (
+        build_openrouter_client_from_config,
+        resolve_effective_openrouter_config,
+    )
+
+    effective_client = openrouter_client
+    if effective_client is None:
+        effective_cfg = resolve_effective_openrouter_config(db, settings)
+        effective_client = build_openrouter_client_from_config(effective_cfg, settings)
+
     application.state.jwt_secret = resolve_jwt_secret(settings)
     application.state.evaluation_manager = EvaluationManager(
         vault=effective_vault,
@@ -122,7 +129,12 @@ def create_app(
 
     @application.get("/api/v1/health")
     async def health() -> dict[str, Any]:
-        return health_payload()
+        payload = health_payload()
+        live_client = application.state.evaluation_manager.openrouter_client
+        payload["openrouter_configured"] = bool(
+            live_client is not None and live_client.is_configured()
+        )
+        return payload
 
     application.include_router(api_router)
     return application

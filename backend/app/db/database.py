@@ -177,6 +177,15 @@ class IssuedDocumentRow(Base):
     summary_enc: Mapped[str] = mapped_column(Text)
 
 
+class SystemSettingRow(Base):
+    __tablename__ = "system_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload_enc: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[str] = mapped_column(String(64), default="system")
+    updated_at: Mapped[str] = mapped_column(String(40))
+
+
 def _compute_audit_hash(
     prev_hash: str,
     timestamp: str,
@@ -1012,3 +1021,55 @@ class PlatformDatabase:
             if row is None:
                 return None
             return self._issued_row_to_dict(row)
+
+    # --- Configuración cifrada del sistema ---
+    def get_encrypted_setting(self, key: str) -> dict[str, Any] | None:
+        with self.session() as s:
+            row = s.get(SystemSettingRow, key)
+            if row is None or not row.payload_enc:
+                return None
+            try:
+                raw_json = self.vault.decrypt_text(row.payload_enc, aad=f"setting:{key}")
+                data = json.loads(raw_json)
+            except (VaultError, json.JSONDecodeError):
+                return None
+            if not isinstance(data, dict):
+                return None
+            data["_updated_by"] = row.updated_by
+            data["_updated_at"] = row.updated_at
+            return data
+
+    def save_encrypted_setting(
+        self, key: str, data: dict[str, Any], updated_by: str
+    ) -> dict[str, Any]:
+        ts = now_caracas_iso()
+        clean_data = {k: v for k, v in data.items() if not str(k).startswith("_")}
+        payload_enc = self.vault.encrypt_text(
+            json.dumps(clean_data, ensure_ascii=False),
+            aad=f"setting:{key}",
+        )
+        with self.session() as s:
+            existing = s.get(SystemSettingRow, key)
+            if existing is None:
+                existing = SystemSettingRow(
+                    key=key,
+                    payload_enc=payload_enc,
+                    updated_by=updated_by,
+                    updated_at=ts,
+                )
+                s.add(existing)
+            else:
+                existing.payload_enc = payload_enc
+                existing.updated_by = updated_by
+                existing.updated_at = ts
+            s.commit()
+        return {"key": key, "updated_by": updated_by, "updated_at": ts}
+
+    def delete_setting(self, key: str) -> bool:
+        with self.session() as s:
+            existing = s.get(SystemSettingRow, key)
+            if existing is None:
+                return False
+            s.delete(existing)
+            s.commit()
+            return True

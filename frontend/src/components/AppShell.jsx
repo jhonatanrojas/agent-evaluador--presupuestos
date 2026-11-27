@@ -16,6 +16,7 @@ import {
   Presentation,
   Check,
   AlertTriangle,
+  Settings,
 } from 'lucide-react';
 import { DEMO_ROLES, ROLE_META, cleanText } from '../utils/format';
 import { BrandLogo } from './BrandLogo';
@@ -113,6 +114,11 @@ export function AppShell({
       id: 'verify',
       label: 'Verificar Acta QR',
       icon: FileCheck2,
+    },
+    {
+      id: 'settings',
+      label: 'Configuración',
+      icon: Settings,
     },
   ];
 

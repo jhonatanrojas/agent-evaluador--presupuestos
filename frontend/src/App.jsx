@@ -23,6 +23,7 @@ import { ProjectsPanel } from './components/ProjectsPanel';
 import { ProvidersPanel } from './components/ProvidersPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
 import { VerifyDocumentPanel } from './components/VerifyDocumentPanel';
+import { SettingsPanel } from './components/SettingsPanel';
 import { ToastContainer } from './components/ToastContainer';
 import { PresentationPill } from './components/PresentationPill';
 import { cleanText } from './utils/format';
@@ -33,6 +34,7 @@ const SECTION_TO_PATH = {
   providers: '/proveedores',
   audit: '/seguridad',
   verify: '/verificar',
+  settings: '/configuracion',
 };
 
 const PATH_TO_SECTION = {
@@ -42,6 +44,7 @@ const PATH_TO_SECTION = {
   '/proveedores': 'providers',
   '/seguridad': 'audit',
   '/verificar': 'verify',
+  '/configuracion': 'settings',
 };
 
 function resolveInitialTheme() {
@@ -536,6 +539,9 @@ export default function App() {
     if (activeSection === 'verify') {
       return [{ label: 'Verificar Acta QR' }, { label: 'Autenticidad SHA-256 & Ed25519' }];
     }
+    if (activeSection === 'settings') {
+      return [{ label: 'Configuración' }, { label: 'OpenRouter & Modelos IA' }];
+    }
     if (evaluateMode === 'report' && report) {
       const tabNames = {
         resumen: 'Resumen y Comparativa',
@@ -713,6 +719,10 @@ export default function App() {
 
         {activeSection === 'verify' && (
           <VerifyDocumentPanel initialSeal={initialVerifySeal} />
+        )}
+
+        {activeSection === 'settings' && (
+          <SettingsPanel currentUser={currentUser} onToast={pushToast} />
         )}
       </AppShell>
 

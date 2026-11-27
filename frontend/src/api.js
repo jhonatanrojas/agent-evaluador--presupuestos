@@ -433,3 +433,37 @@ export async function fetchVerdictAudioBlobUrl(evaluationId) {
   const blob = await res.blob();
   return window.URL.createObjectURL(blob);
 }
+
+export async function fetchOpenRouterSettings() {
+  const res = await fetch(`${API_BASE}/settings/openrouter`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo cargar la configuración de OpenRouter');
+  return body;
+}
+
+export async function updateOpenRouterSettings(payload) {
+  const res = await fetch(`${API_BASE}/settings/openrouter`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo guardar la configuración de OpenRouter');
+  return body;
+}
+
+export async function testOpenRouterConnection(payload = {}) {
+  const res = await fetch(`${API_BASE}/settings/openrouter/test`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo probar la conexión con OpenRouter');
+  return body;
+}

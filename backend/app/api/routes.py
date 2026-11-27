@@ -38,6 +38,13 @@ from app.services.exporter import (
     export_report_xlsx,
 )
 from app.services.ingestor import IngestionError
+from app.services.openrouter_settings import (
+    OPENROUTER_SETTING_KEY,
+    apply_openrouter_config_to_app,
+    build_openrouter_client_from_config,
+    build_public_openrouter_config,
+    resolve_effective_openrouter_config,
+)
 from app.services.verdict_tts import (
     VerdictTTSError,
     build_verdict_script,
@@ -1214,3 +1221,137 @@ async def download_practice_file(
         content=target.read_bytes(),
         media_type=mime or "application/octet-stream",
     )
+
+
+# --- Configuración Segura de OpenRouter y Modelos ---
+class OpenRouterSettingsUpdateRequest(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    api_key: str | None = None
+    clear_custom_api_key: bool = False
+    vision_model: str | None = None
+    reasoning_model: str | None = None
+    embedding_model: str | None = None
+    base_url: str | None = None
+    reset_to_env: bool = False
+
+
+class OpenRouterTestRequest(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    api_key: str | None = None
+    reasoning_model: str | None = None
+    base_url: str | None = None
+
+
+@api_router.get("/settings/openrouter")
+async def get_openrouter_settings(request: Request) -> dict[str, Any]:
+    """Devuelve modelos efectivos, defaults de .env y estado enmascarado de API key."""
+    resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    return build_public_openrouter_config(mgr.db, get_settings())
+
+
+@api_router.put("/settings/openrouter")
+async def update_openrouter_settings(
+    request: Request, body: OpenRouterSettingsUpdateRequest
+) -> dict[str, Any]:
+    """Guarda overrides cifrados AES-256-GCM y aplica en vivo sobre evaluación y RAG."""
+    user = resolve_request_user(
+        request, required_roles=("evaluador", "aprobador"), require_auth=True
+    )
+    mgr = _manager(request)
+    cfg = get_settings()
+
+    if body.base_url and not body.base_url.startswith("https://"):
+        raise HTTPException(
+            status_code=400,
+            detail="El endpoint de OpenRouter debe usar HTTPS.",
+        )
+
+    if body.reset_to_env:
+        mgr.db.delete_setting(OPENROUTER_SETTING_KEY)
+        audit_details: dict[str, Any] = {"reset_to_env": True}
+    else:
+        existing = mgr.db.get_encrypted_setting(OPENROUTER_SETTING_KEY) or {}
+        next_payload: dict[str, Any] = {
+            "api_key": "" if body.clear_custom_api_key else str(existing.get("api_key") or ""),
+            "vision_model": str(existing.get("vision_model") or ""),
+            "reasoning_model": str(existing.get("reasoning_model") or ""),
+            "embedding_model": str(existing.get("embedding_model") or ""),
+            "base_url": str(existing.get("base_url") or ""),
+        }
+        api_key_updated = False
+        if body.api_key:
+            next_payload["api_key"] = body.api_key
+            api_key_updated = True
+        if body.vision_model is not None:
+            next_payload["vision_model"] = body.vision_model
+        if body.reasoning_model is not None:
+            next_payload["reasoning_model"] = body.reasoning_model
+        if body.embedding_model is not None:
+            next_payload["embedding_model"] = body.embedding_model
+        if body.base_url is not None:
+            next_payload["base_url"] = body.base_url.rstrip("/") if body.base_url else ""
+
+        mgr.db.save_encrypted_setting(
+            OPENROUTER_SETTING_KEY, next_payload, updated_by=user.username
+        )
+        audit_details = {
+            "reset_to_env": False,
+            "api_key_updated": api_key_updated,
+            "clear_custom_api_key": body.clear_custom_api_key,
+            "vision_model": next_payload["vision_model"] or cfg.openrouter_vision_model,
+            "reasoning_model": next_payload["reasoning_model"] or cfg.openrouter_reasoning_model,
+            "embedding_model": next_payload["embedding_model"] or cfg.openrouter_embedding_model,
+        }
+
+    apply_openrouter_config_to_app(request.app, mgr.db, cfg)
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="settings.openrouter_updated",
+        resource_type="system_settings",
+        resource_id=OPENROUTER_SETTING_KEY,
+        details=audit_details,
+    )
+    return build_public_openrouter_config(mgr.db, cfg)
+
+
+@api_router.post("/settings/openrouter/test")
+async def test_openrouter_settings(
+    request: Request, body: OpenRouterTestRequest
+) -> dict[str, Any]:
+    """Prueba conectividad en vivo con OpenRouter usando la clave pegada o la activa."""
+    resolve_request_user(
+        request, required_roles=("evaluador", "aprobador"), require_auth=True
+    )
+    mgr = _manager(request)
+    cfg = get_settings()
+    if body.base_url and not body.base_url.startswith("https://"):
+        raise HTTPException(
+            status_code=400,
+            detail="El endpoint de OpenRouter debe usar HTTPS.",
+        )
+
+    eff = dict(resolve_effective_openrouter_config(mgr.db, cfg))
+    source = str(eff["api_key_source"])
+    if body.api_key:
+        eff["api_key"] = body.api_key
+        source = "candidate_input"
+    if body.reasoning_model:
+        eff["reasoning_model"] = body.reasoning_model
+    if body.base_url:
+        eff["base_url"] = body.base_url.rstrip("/")
+
+    test_client = build_openrouter_client_from_config(eff, cfg)
+    if test_client is None:
+        return {
+            "ok": False,
+            "model": eff["reasoning_model"],
+            "latency_ms": 0,
+            "message": "No hay API key de OpenRouter configurada.",
+            "source": source,
+        }
+
+    result = await test_client.test_connection(model=eff["reasoning_model"])
+    result["source"] = source
+    return result
