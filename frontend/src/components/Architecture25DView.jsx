@@ -2513,6 +2513,21 @@ export function Architecture25DView({
               {fpsDisplay} FPS
             </span>
 
+            {tourActive && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold backdrop-blur-md ${
+                  isDark
+                    ? 'border-indigo-500/50 bg-indigo-950/80 text-indigo-200'
+                    : 'border-indigo-300 bg-indigo-50/95 text-indigo-800'
+                }`}
+              >
+                <Compass className="h-3.5 w-3.5 animate-spin" style={{ animationDuration: '6s' }} />
+                <span>
+                  Tour · Etapa {selectedModule?.step || 1}/6 · {tourCountdown}s
+                </span>
+              </span>
+            )}
+
             {liveRunActive && (
               <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow">
                 <Radio className="h-3.5 w-3.5 animate-pulse" />
@@ -2545,6 +2560,49 @@ export function Architecture25DView({
 
             {isFullscreen && (
               <>
+                <div
+                  className={`flex items-center rounded-xl border p-0.5 backdrop-blur-md ${
+                    isDark ? 'border-indigo-500/40 bg-slate-900/90' : 'border-indigo-200 bg-white/95'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-label="Tour Guiado en pantalla completa"
+                    onClick={() => {
+                      setTourActive((t) => {
+                        const next = !t;
+                        if (next) setShowFsInspector(true);
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      tourActive
+                        ? 'bg-indigo-600 text-white'
+                        : isDark
+                        ? 'text-indigo-200 hover:bg-indigo-500/20'
+                        : 'text-indigo-700 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>{tourActive ? `Tour (${tourCountdown}s)` : '🎙️ Tour Guiado'}</span>
+                  </button>
+                  <select
+                    aria-label="Duración Tour Guiado en pantalla completa"
+                    value={tourSecondsPerStep}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setTourSecondsPerStep(val);
+                      setTourCountdown(val);
+                    }}
+                    className={`ml-0.5 rounded-lg bg-transparent px-1.5 py-1 text-xs font-bold outline-none ${
+                      isDark ? 'text-indigo-200' : 'text-indigo-800'
+                    }`}
+                  >
+                    <option value={15} className="text-slate-900">15s</option>
+                    <option value={18} className="text-slate-900">18s</option>
+                    <option value={24} className="text-slate-900">24s</option>
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowFsInspector((v) => !v)}
