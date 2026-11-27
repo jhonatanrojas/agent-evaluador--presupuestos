@@ -29,7 +29,7 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
 
     # CPU (evitando colisión con numeración Radeon RX 7600/7700/7800/7900)
     if re.search(
-        r"\b(?:14900\w*|13900\w*|7950\w*|9950\w*|9900\w*|core\s+ultra\s+9)\b",
+        r"\b(?:14900\w*|13900\w*|7950\w*|9950\w*|9900\w*|core\s+ultra\s+9|xeon\s+w[579]-\d{4}\w*)\b",
         low,
     ):
         score += 25.0
@@ -62,23 +62,23 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
     if re.search(r"\b(?:rtx\s*)?4090\b", low):
         score += 32.0
         reasons.append(f"{role_prefix}GPU RTX 4090 máxima aceleración 3D/CUDA")
-    elif re.search(r"\b(?:rtx\s*)?4080\b", low):
+    elif re.search(r"\b(?:rtx\s*)?(?:4080|4000\s*ada)\b", low):
         score += 29.0
-        reasons.append(f"{role_prefix}GPU RTX 4080 alta gama 3D/CUDA")
+        reasons.append(f"{role_prefix}GPU workstation/alta gama 3D/CUDA")
     elif re.search(r"\b(?:rtx\s*)?4070\s*ti(?:\s*super)?\b", low):
         score += 27.0
         reasons.append(f"{role_prefix}GPU RTX 4070 Ti para diseño 3D y video")
     elif re.search(r"\b(?:rtx\s*)?(?:4070\s*super|5070)\b", low):
         score += 26.0
         reasons.append(f"{role_prefix}GPU RTX 4070 Super / 5070 12GB para diseño 3D y CUDA")
-    elif re.search(r"\b(?:rtx\s*)?4070\b|\b3080\b|\brx\s*7900\s*xt\b", low):
+    elif re.search(r"\b(?:rtx\s*)?(?:4070|2000\s*ada)\b|\b3080\b|\brx\s*7900\s*xt\b", low):
         score += 23.0
-        reasons.append(f"{role_prefix}GPU gama alta 12GB+ ideal para diseño 3D y CUDA")
-    elif re.search(r"\brx\s*7800\s*xt\b", low) or (
+        reasons.append(f"{role_prefix}GPU gama alta 12GB–16GB ideal para diseño 3D y CUDA")
+    elif re.search(r"\brx\s*7800\s*xt\b|\brtx\s*a2000\b", low) or (
         re.search(r"\b(?:rtx\s*)?4060\s*ti\b", low) and "16gb" in low
     ):
         score += 20.0
-        reasons.append(f"{role_prefix}GPU 16GB VRAM para modelado y edición pesada")
+        reasons.append(f"{role_prefix}GPU profesional/16GB VRAM para modelado y edición pesada")
     elif re.search(r"\b(?:rtx\s*)?4060\s*ti\b|\b3070\b|\brx\s*7700\s*xt\b", low):
         score += 16.0
         reasons.append(f"{role_prefix}GPU gama media-alta para 3D y video")
@@ -178,9 +178,9 @@ def _score_performance(
     for item in proposal.line_items:
         nm = item.item_name.lower()
         seg = f"{item.item_name} {item.specification}"
-        if any(k in nm for k in ("estudiant", "alumno", "aprendiz")):
+        if re.search(r"(?:estudiant|alumno|aprendiz|\[\s*est\b)", nm):
             student_parts.append(seg)
-        elif any(k in nm for k in ("docent", "profesor", "instructor", "maestr")):
+        elif re.search(r"(?:docent|profesor|instructor|maestr|\[\s*doc\b)", nm):
             teacher_parts.append(seg)
 
     if student_parts and teacher_parts:
@@ -236,7 +236,10 @@ def _score_protection_and_peripherals(
     elif power.protection_type in ("avr_surge", "avr"):
         reasons.append("Protección mediante regulador AVR")
 
-    if "proart" in text or "100% srgb" in text or "qhd" in text or "1440p" in text:
+    if "4k" in text or "ultrasharp" in text or "thinkvision" in text or "dci-p3" in text:
+        score += 28.0
+        reasons.append("Monitores profesionales 4K/UltraSharp calibrados")
+    elif "proart" in text or "100% srgb" in text or "qhd" in text or "1440p" in text:
         score += 26.0
         reasons.append("Monitores profesionales calibrados/QHD")
     elif "ips" in text:

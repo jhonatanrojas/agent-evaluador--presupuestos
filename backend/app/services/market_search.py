@@ -99,6 +99,12 @@ def estimate_workstation_reference_usd(spec_text: str) -> Decimal:
         )
     )
     if not is_workstation:
+        if "rtx 4000 ada" in text or "4000 ada" in text:
+            return Decimal("1250.00")
+        if "rtx 2000 ada" in text or "2000 ada" in text:
+            return Decimal("625.00")
+        if "rtx a2000" in text or "a2000" in text:
+            return Decimal("490.00")
         if "4090" in text:
             return Decimal("1599.00")
         if "4080" in text:
@@ -684,13 +690,33 @@ class MarketPriceResearcher:
         return None, None, None, []
 
     def _build_query_for_item(self, item: LineItem, context_text: str) -> str:
-        spec = f"{item.item_name} {item.specification}".strip()
+        clean_name = re.sub(r"\[[^\]]{1,20}\]|\(NUEVO\)", "", item.item_name, flags=re.I).strip()
+        spec = f"{clean_name} {item.specification}".strip()
         if len(spec) < 15:
-            spec = f"{item.item_name} {context_text[:180]}"
+            spec = f"{clean_name} {context_text[:180]}"
+        low = spec.lower()
+
+        # Sub-componentes desglosados: consultar con su capacidad y especificación exacta
+        if any(k in clean_name.lower() for k in ("memoria", "ram")) and not any(
+            k in clean_name.lower() for k in ("procesador", "estaci", "workstation", "pc ")
+        ):
+            m_ram = re.search(r"(\d+\s*gb)\s*(?:\(?\s*(ddr[45])[^)]*)?", spec, re.I)
+            cap = m_ram.group(1).upper().replace(" ", "") if m_ram else "32GB"
+            ddr = m_ram.group(2).upper() if m_ram and m_ram.group(2) else "DDR5"
+            ecc = " ECC RDIMM" if "rdimm" in low else (" ECC" if "ecc" in low else "")
+            return f"{cap} {ddr}{ecc} server workstation RAM price USD"
+
+        if any(k in clean_name.lower() for k in ("almacenamiento", "disco", "nvme", "ssd")) and not any(
+            k in clean_name.lower() for k in ("procesador", "estaci", "workstation", "pc ")
+        ):
+            m_sto = re.search(r"(\d+\s*(?:tb|gb))", spec, re.I)
+            cap = m_sto.group(1).upper().replace(" ", "") if m_sto else "1TB"
+            return f"{cap} NVMe PCIe 4.0 SSD price USD"
+
         tokens: list[str] = []
         for pattern in (
-            r"(?:Ryzen\s+[3579]\s+\d{4}X?|Core\s+i[3579]-\d{4,5}[KF]?|Xeon\s+E5-\d{4}\s*v\d)",
-            r"(?:RTX\s+\d{4}(?:\s+Ti|\s+Super)?|RX\s+\d{4})",
+            r"(?:Ryzen\s+[3579]\s+\d{4}X?|Core\s+i[3579]-\d{4,5}[KF]?|Xeon\s+(?:E5-\d{4}\s*v\d|w\d-\d{4}X?))",
+            r"(?:RTX\s+(?:4000|2000)\s+Ada|RTX\s+A2000|RTX\s+\d{4}(?:\s+Ti|\s+Super)?|RX\s+\d{4})",
         ):
             m = re.search(pattern, spec, re.I)
             if m:
@@ -699,17 +725,17 @@ class MarketPriceResearcher:
             return f"{' '.join(tokens)} workstation desktop price USD"
 
         is_pc_item = any(
-            k in spec.lower()
+            k in low
             for k in ("workstation", "computadora", "estación estudiantes", "estación docente", "estacion estudiantes", "estacion docente")
         )
         if is_pc_item:
-            return f"{item.item_name} PC workstation price USD"
+            return f"{clean_name} PC workstation price USD"
 
         # Consulta multisectorial basada en el ítem y especificación real (modelo/capacidad/unidad)
         raw_words = re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ0-9./-]+", spec)
-        stop = {"para", "con", "sin", "por", "de", "del", "la", "el", "los", "las", "en", "sitio", "incluye"}
+        stop = {"para", "con", "sin", "por", "de", "del", "la", "el", "los", "las", "en", "sitio", "incluye", "nuevo"}
         clean_words = [w for w in raw_words if w.lower() not in stop][:8]
-        query_core = " ".join(clean_words) or item.item_name
+        query_core = " ".join(clean_words) or clean_name or item.item_name
         return f"{query_core} price USD"
 
     async def _resolve_market_entry(
@@ -977,6 +1003,19 @@ class MarketPriceResearcher:
 
         if not candidates:
             return []
+
+        # Priorizar estaciones/CPUs/GPUs/monitores antes que sub-componentes accesorios (RAM/almacenamiento)
+        def _cand_priority(it: LineItem) -> tuple[int, Decimal]:
+            low_n = f"{it.item_name} {it.specification}".lower()
+            if any(k in low_n for k in ("estaci", "workstation", "pc ", "procesador", "cpu", "rtx", "rx ")):
+                grp = 0
+            elif any(k in low_n for k in ("monitor", "ups")):
+                grp = 1
+            else:
+                grp = 2
+            return (grp, -it.unit_price)
+
+        candidates.sort(key=_cand_priority)
 
         deduped_items: list[LineItem] = []
         seen_keys: set[str] = set()

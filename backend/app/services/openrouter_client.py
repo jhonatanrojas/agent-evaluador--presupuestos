@@ -69,7 +69,7 @@ class OpenRouterClient:
         self,
         api_key: str,
         base_url: str = "https://openrouter.ai/api/v1",
-        vision_model: str = "google/gemma-4-31b-it",
+        vision_model: str = "deepseek/deepseek-v4.1-flash",
         reasoning_model: str = "deepseek/deepseek-v4.1-flash",
         embedding_model: str = "baai/bge-m3",
         site_url: str = "https://localhost:8443",
@@ -260,7 +260,7 @@ class OpenRouterClient:
                     "role": "user",
                     "content": [
                         {"type": "text", "text": user_prompt},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
+                        {"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}},
                     ],
                 },
             ],

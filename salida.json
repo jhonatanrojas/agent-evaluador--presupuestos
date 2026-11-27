@@ -1,61 +1,61 @@
 {
   "reto": "propuesta_servicios",
   "repositorio": "grupo/usb/usb_grupo5/propuesta_servicios",
-  "commit": "d07ec2f991ffc5a7417f07e1cfb4bd2296d93485",
-  "inicio": "2026-11-27T16:22:57-04:00",
-  "fin": "2026-11-27T16:23:17-04:00",
+  "commit": "b0d33f10475bc17a0165cf58192ce879428825c5",
+  "inicio": "2026-11-27T17:18:02-04:00",
+  "fin": "2026-11-27T17:19:32-04:00",
   "procesados": [
     {
-      "archivo": "Propuesta_923_Grupo_Digital_Miranda_CA.pdf",
-      "hora": "2026-11-27T16:23:05-04:00"
+      "archivo": "Propuesta_147_Oficina_Basica_Tech_CA.png",
+      "hora": "2026-11-27T17:18:55-04:00"
     },
     {
-      "archivo": "Propuesta_841_Avila_Hardware__Redes_CA.png",
-      "hora": "2026-11-27T16:23:04-04:00"
+      "archivo": "Propuesta_195_Consorcio_Enterprise_Caracas_SA.pdf",
+      "hora": "2026-11-27T17:18:04-04:00"
     },
     {
-      "archivo": "Propuesta_832_Sistemas_del_Valle_CA.jpg",
-      "hora": "2026-11-27T16:23:03-04:00"
+      "archivo": "Propuesta_284_Licencias__Hardware_Global_CA.pdf",
+      "hora": "2026-11-27T17:18:04-04:00"
     },
     {
-      "archivo": "Propuesta_638_TecnoAndes_Soluciones_CA.xlsx",
-      "hora": "2026-11-27T16:22:57-04:00"
+      "archivo": "Propuesta_376_Soluciones_Tecnologicas_Merida_CA.png",
+      "hora": "2026-11-27T17:18:14-04:00"
     },
     {
-      "archivo": "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
-      "hora": "2026-11-27T16:22:57-04:00"
+      "archivo": "Propuesta_519_Saldos__Remates_TI_CA.png",
+      "hora": "2026-11-27T17:18:15-04:00"
     },
     {
-      "archivo": "Propuesta_331_Mayorista_Sin_Fronteras_CA.png",
-      "hora": "2026-11-27T16:23:14-04:00"
+      "archivo": "Propuesta_628_DataCenter__Workstations_CA.xlsx",
+      "hora": "2026-11-27T17:18:04-04:00"
     },
     {
-      "archivo": "Propuesta_602_Krypton_Ingenieria_CA.png",
-      "hora": "2026-11-27T16:23:09-04:00"
+      "archivo": "Propuesta_712_MegaPC_Directo_CA.jpg",
+      "hora": "2026-11-27T17:19:27-04:00"
     },
     {
-      "archivo": "Propuesta_734_Inversiones_Elite_Tech_2026_CA.xlsx",
-      "hora": "2026-11-27T16:22:58-04:00"
+      "archivo": "Propuesta_761_NovaTech_Soluciones_Integrales_CA.png",
+      "hora": "2026-11-27T17:18:24-04:00"
     },
     {
-      "archivo": "Propuesta_898_Distribuidora_10x10_Tech_CA.png",
-      "hora": "2026-11-27T16:23:09-04:00"
+      "archivo": "Propuesta_853_Importadora_Relampago_Logistic_CA.xlsx",
+      "hora": "2026-11-27T17:18:04-04:00"
     },
     {
-      "archivo": "Propuesta_975_Ofertas_Express_Digital_CA.jpg",
-      "hora": "2026-11-27T16:23:12-04:00"
+      "archivo": "Propuesta_904_Vertice_Sistemas_Integrados_CA.jpg",
+      "hora": "2026-11-27T17:18:25-04:00"
     }
   ],
   "ranking": [
-    "Propuesta_923_Grupo_Digital_Miranda_CA",
-    "Propuesta_841_Avila_Hardware__Redes_CA",
-    "Propuesta_832_Sistemas_del_Valle_CA",
-    "Propuesta_638_TecnoAndes_Soluciones_CA",
-    "Propuesta_131_ReTech_Outlet_Venezuela_CA",
-    "Propuesta_331_Mayorista_Sin_Fronteras_CA",
-    "Propuesta_602_Krypton_Ingenieria_CA",
-    "Propuesta_734_Inversiones_Elite_Tech_2026_CA",
-    "Propuesta_898_Distribuidora_10x10_Tech_CA",
-    "Propuesta_975_Ofertas_Express_Digital_CA"
+    "Propuesta_195_Consorcio_Enterprise_Caracas_SA",
+    "Propuesta_761_NovaTech_Soluciones_Integrales_CA",
+    "Propuesta_376_Soluciones_Tecnologicas_Merida_CA",
+    "Propuesta_628_DataCenter__Workstations_CA",
+    "Propuesta_904_Vertice_Sistemas_Integrados_CA",
+    "Propuesta_147_Oficina_Basica_Tech_CA",
+    "Propuesta_284_Licencias__Hardware_Global_CA",
+    "Propuesta_519_Saldos__Remates_TI_CA",
+    "Propuesta_712_MegaPC_Directo_CA",
+    "Propuesta_853_Importadora_Relampago_Logistic_CA"
   ]
 }

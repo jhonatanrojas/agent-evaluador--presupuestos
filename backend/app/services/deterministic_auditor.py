@@ -174,7 +174,16 @@ def _estimate_gpu_tdp(text: str) -> int:
 
 def _classify_protection(text: str) -> ProtectionType:
     low = text.lower()
-    if "ups" in low and ("onda pura" in low or "pure sine" in low or "pfclcd" in low):
+    if "ups" in low and (
+        "onda pura" in low
+        or "pure sine" in low
+        or "pfclcd" in low
+        or "doble conversión" in low
+        or "doble conversion" in low
+        or "ups online" in low
+        or "eaton 9px" in low
+        or "smart-ups" in low
+    ):
         return "ups_pure_sine"
     if "ups" in low:
         return "ups_interactive"
@@ -550,29 +559,85 @@ class DeterministicAuditor:
             else 1
         )
 
-        student_count = 0
-        teacher_count = 0
+        _DISAGG_COMPONENT_KWS = (
+            "procesador",
+            "cpu",
+            "placa",
+            "ram",
+            "memoria",
+            "almacenamiento",
+            "disco",
+            "nvme",
+            "ssd",
+            "gpu",
+            "gráfica",
+            "grafica",
+            "gabinete",
+            "chasis",
+            "fuente",
+            "psu",
+            "monitor",
+            "teclado",
+            "ratón",
+            "raton",
+            "mouse",
+            "protección",
+            "proteccion",
+            "ups",
+            "avr",
+            "regulador",
+        )
+        student_bundle_count = 0
+        student_component_max = 0
+        teacher_bundle_count = 0
+        teacher_component_max = 0
+        unlabeled_core_pc_max = 0
+
         for item in proposal.line_items:
             nm = item.item_name.lower()
-            if any(k in nm for k in ("estudiant", "alumno", "aprendiz")):
-                student_count += int(item.quantity)
-            elif any(k in nm for k in ("docent", "profesor", "instructor", "maestr")):
-                teacher_count += int(item.quantity)
+            qty_i = int(item.quantity)
+            is_disagg = any(k in nm for k in _DISAGG_COMPONENT_KWS)
+            is_student = bool(
+                re.search(r"(?:estudiant|alumno|aprendiz|\[\s*est\b)", nm)
+            )
+            is_teacher = bool(
+                re.search(r"(?:docent|profesor|instructor|maestr|\[\s*doc\b)", nm)
+            )
+            if is_student:
+                if is_disagg:
+                    student_component_max = max(student_component_max, qty_i)
+                else:
+                    student_bundle_count += qty_i
+            elif is_teacher:
+                if is_disagg:
+                    teacher_component_max = max(teacher_component_max, qty_i)
+                else:
+                    teacher_bundle_count += qty_i
+            elif any(k in nm for k in ("procesador", "cpu", "placa")):
+                unlabeled_core_pc_max = max(unlabeled_core_pc_max, qty_i)
+
+        student_count = student_bundle_count + student_component_max
+        teacher_count = teacher_bundle_count + teacher_component_max
 
         if student_count == 0:
             for pat in (
-                r"(?:estudiantes?|alumnos?|aprendices)\s*\(\s*(\d+)\s*x?\s*\)",
-                r"(\d+)\s*(?:pcs?|computadoras?|equipos?|estaciones?)\s*(?:para\s+)?(?:estudiantes?|alumnos?|aprendices)",
+                r"(?:estudiantes?|est\.?|alumnos?|aprendices)[^()\n]{0,30}\(\s*(\d+)\s*x?\b",
+                r"\(\s*(\d+)\s*(?:est\.?|estudiantes?|alumnos?)\b",
+                r"(\d+)\s*(?:pcs?|computadoras?|equipos?|estaciones?|est\.?)\s*(?:para\s+)?(?:estudiantes?|alumnos?|aprendices)?",
             ):
                 m = re.search(pat, low)
                 if m:
-                    student_count = int(m.group(1))
-                    break
+                    cand = int(m.group(1))
+                    if cand >= 1:
+                        student_count = cand
+                        break
+        if student_count == 0 and unlabeled_core_pc_max > 0:
+            student_count = unlabeled_core_pc_max
 
         if teacher_count == 0:
             for pat in (
-                r"(?:docentes?|profesores?|instructores?)\s*\(\s*(\d+)\s*x?\s*\)",
-                r"(\d+)\s*(?:pc|computadora|equipo|estaci[oó]n)\s*(?:para\s+)?(?:docente|profesor|instructor)",
+                r"(?:docentes?|doc\.?|profesores?|instructores?)[^()\n]{0,30}\(\s*(\d+)\s*x?\b",
+                r"(\d+)\s*(?:pc|computadora|equipo|estaci[oó]n|doc\.?)\s*(?:para\s+)?(?:docente|profesor|instructor)",
             ):
                 m = re.search(pat, low)
                 if m:
@@ -628,35 +693,69 @@ class DeterministicAuditor:
             )
         )
 
-        # Verificar si alguna línea dedicada únicamente a periféricos/protección trae cantidad insuficiente
+        # Verificar totales acumulados de líneas dedicadas a periféricos/protección
+        # (soporta desgloses separados de [Est.] + [Doc.] y PC Docente completo empaquetado).
         total_req = req_students + req_teacher
         insufficient_periph_items: list[str] = []
+        dedicated_monitor_qty = 0
+        dedicated_keyboard_qty = 0
+        dedicated_mouse_qty = 0
+        dedicated_prot_qty = 0
+        per_unit_covered = False
+
+        # Estación docente completa empaquetada (sin renglones dedicados de periféricos [Doc.])
+        has_teacher_bundle_only = teacher_bundle_count > 0 and teacher_component_max == 0
+        bundle_bonus = teacher_bundle_count if has_teacher_bundle_only else 0
+
         for item in proposal.line_items:
             nm = item.item_name.lower()
             spec = item.specification.lower()
-            if any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "workstation")):
+            if any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "workstation")) and not any(
+                k in nm for k in ("monitor", "teclado", "ratón", "raton", "mouse", "protección", "proteccion", "ups", "avr", "regulador")
+            ):
                 continue
             combined_item = f"{nm} {spec}"
             if re.search(
                 rf"\b(?:por\s+puesto|cada|kit|lote|combo|incluid[oa]|para\s+(?:los|las)\s+\d+|{total_req})\b",
                 combined_item,
             ):
+                per_unit_covered = True
                 continue
             if int(item.quantity) == 1 and item.unit_price == Decimal("0"):
                 continue
-            if 0 < int(item.quantity) < total_req:
-                if "monitor" in nm:
-                    has_monitors = False
-                    insufficient_periph_items.append(f"Monitores insuficientes ({int(item.quantity)}/{total_req})")
-                elif "teclado" in nm:
-                    has_keyboards = False
-                    insufficient_periph_items.append(f"Teclados insuficientes ({int(item.quantity)}/{total_req})")
-                elif "ratón" in nm or "raton" in nm or "mouse" in nm:
-                    has_mice = False
-                    insufficient_periph_items.append(f"Ratones insuficientes ({int(item.quantity)}/{total_req})")
-                elif any(k in nm for k in ("ups", "avr", "regulador", "protector", "supresor")):
-                    has_protection = False
-                    insufficient_periph_items.append(f"Protectores/UPS insuficientes ({int(item.quantity)}/{total_req})")
+            qty_i = int(item.quantity)
+            if qty_i <= 0:
+                continue
+            if "monitor" in nm:
+                dedicated_monitor_qty += qty_i
+            if "teclado" in nm:
+                dedicated_keyboard_qty += qty_i
+            if "ratón" in nm or "raton" in nm or "mouse" in nm:
+                dedicated_mouse_qty += qty_i
+            if any(k in nm for k in ("ups", "avr", "regulador", "protector", "supresor", "protección", "proteccion")):
+                dedicated_prot_qty += qty_i
+
+        if not per_unit_covered:
+            if 0 < dedicated_monitor_qty and (dedicated_monitor_qty + bundle_bonus) < total_req:
+                has_monitors = False
+                insufficient_periph_items.append(
+                    f"Monitores insuficientes ({dedicated_monitor_qty}/{total_req})"
+                )
+            if 0 < dedicated_keyboard_qty and (dedicated_keyboard_qty + bundle_bonus) < total_req:
+                has_keyboards = False
+                insufficient_periph_items.append(
+                    f"Teclados insuficientes ({dedicated_keyboard_qty}/{total_req})"
+                )
+            if 0 < dedicated_mouse_qty and (dedicated_mouse_qty + bundle_bonus) < total_req:
+                has_mice = False
+                insufficient_periph_items.append(
+                    f"Ratones insuficientes ({dedicated_mouse_qty}/{total_req})"
+                )
+            if 0 < dedicated_prot_qty and (dedicated_prot_qty + bundle_bonus) < total_req:
+                has_protection = False
+                insufficient_periph_items.append(
+                    f"Protectores/UPS insuficientes ({dedicated_prot_qty}/{total_req})"
+                )
 
         missing: list[str] = []
         if student_count < req_students:
@@ -1097,7 +1196,7 @@ class DeterministicAuditor:
         psu_matches = [
             int(m.group(1))
             for m in re.finditer(
-                r"(?:psu|fuente(?:\s+de\s+poder)?)\s*(?:de\s*)?(\d{3,4})\s*w\b",
+                r"(?:psu|fuente(?:\s+de\s+poder)?)[^.\n]{0,90}?(\d{3,4})\s*w\b",
                 low,
             )
         ]
@@ -1161,23 +1260,37 @@ class DeterministicAuditor:
                 f"Un solo UPS/regulador compartido es insuficiente para las {required_units} estaciones"
             )
         elif is_lab and required_units > 1:
+            prot_qty_sum = 0
+            prot_per_unit = False
+            teacher_bundled = sum(
+                int(it.quantity)
+                for it in proposal.line_items
+                if re.search(r"(?:docent|profesor|\[\s*doc\b)", it.item_name.lower())
+                and not any(
+                    k in it.item_name.lower()
+                    for k in ("procesador", "ram", "memoria", "disco", "nvme", "gpu", "gabinete", "fuente", "monitor", "teclado", "ratón", "raton", "ups", "avr", "protección", "proteccion")
+                )
+            )
             for item in proposal.line_items:
                 nm = item.item_name.lower()
                 spec = item.specification.lower()
                 if (
-                    any(k in nm for k in ("ups", "avr", "regulador", "respaldo el"))
+                    any(k in nm for k in ("ups", "avr", "regulador", "respaldo el", "protección el", "proteccion el"))
                     and not any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "perif"))
-                    and 0 < int(item.quantity) < required_units
-                    and not (int(item.quantity) == 1 and item.unit_price == Decimal("0"))
-                    and not re.search(
+                ):
+                    if int(item.quantity) == 1 and item.unit_price == Decimal("0"):
+                        continue
+                    if re.search(
                         rf"\b(?:por\s+puesto|cada|kit|lote|combo|incluid[oa]|{required_units})\b",
                         f"{nm} {spec}",
-                    )
-                ):
-                    issues.append(
-                        f"Cantidad de UPS/protectores insuficiente ({int(item.quantity)} para {required_units} estaciones)"
-                    )
-                    break
+                    ):
+                        prot_per_unit = True
+                        break
+                    prot_qty_sum += int(item.quantity)
+            if not prot_per_unit and 0 < prot_qty_sum and (prot_qty_sum + teacher_bundled) < required_units:
+                issues.append(
+                    f"Cantidad de UPS/protectores insuficiente ({prot_qty_sum} para {required_units} estaciones)"
+                )
 
         return PowerCapacityResult(
             passed=len(issues) == 0,

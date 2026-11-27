@@ -29,7 +29,7 @@ def _real_openrouter_client() -> OpenRouterClient:
 @pytest.mark.asyncio
 async def test_e2e_openrouter_embeddings_bge_m3() -> None:
     client = _real_openrouter_client()
-    assert client.vision_model == "google/gemma-4-31b-it"
+    assert client.vision_model == "deepseek/deepseek-v4.1-flash"
     assert client.reasoning_model == "deepseek/deepseek-v4.1-flash"
     assert client.embedding_model == "baai/bge-m3"
 

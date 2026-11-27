@@ -30,7 +30,7 @@ async def test_openrouter_client_retries_and_vision_payload() -> None:
         assert request.headers["X-Title"] == "PropuestaServiciosAuditor"
 
         body = json.loads(request.content.decode("utf-8"))
-        assert body["model"] == "google/gemma-4-31b-it"
+        assert body["model"] == "deepseek/deepseek-v4.1-flash"
         if calls == 1:
             return httpx.Response(429, json={"error": "rate_limit"})
         return httpx.Response(

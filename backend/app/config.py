@@ -30,7 +30,7 @@ class Settings:
 
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_vision_model: str = "google/gemma-4-31b-it"
+    openrouter_vision_model: str = "deepseek/deepseek-v4.1-flash"
     openrouter_reasoning_model: str = "deepseek/deepseek-v4.1-flash"
     openrouter_embedding_model: str = "baai/bge-m3"
     openrouter_web_search_model: str = "perplexity/sonar"
@@ -62,7 +62,7 @@ class Settings:
                 "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
             ),
             openrouter_vision_model=os.getenv(
-                "OPENROUTER_VISION_MODEL", "google/gemma-4-31b-it"
+                "OPENROUTER_VISION_MODEL", "deepseek/deepseek-v4.1-flash"
             ),
             openrouter_reasoning_model=os.getenv(
                 "OPENROUTER_REASONING_MODEL", "deepseek/deepseek-v4.1-flash"

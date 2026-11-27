@@ -372,6 +372,38 @@ def _validate_png_structure(raw_bytes: bytes, safe_name: str) -> None:
         ) from exc
 
 
+def _extract_jpeg_header_text(raw_bytes: bytes) -> str:
+    """Extrae texto de segmentos de marcador JPEG (APPn/COM) antes del flujo comprimido SOS."""
+    chunks: list[bytes] = []
+    pos = 2  # Salta SOI (FF D8)
+    n = len(raw_bytes)
+    while pos + 2 <= n:
+        if raw_bytes[pos] != 0xFF:
+            break
+        while pos < n and raw_bytes[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            break
+        marker = raw_bytes[pos]
+        pos += 1
+        # SOI / EOI / RSTn / TEM no tienen longitud; SOS (0xDA) inicia datos comprimidos
+        if marker in {0xD8, 0xD9, 0x00, 0x01} or (0xD0 <= marker <= 0xD7):
+            continue
+        if marker == 0xDA:
+            break
+        if pos + 2 > n:
+            break
+        seg_len = struct.unpack(">H", raw_bytes[pos : pos + 2])[0]
+        if seg_len < 2 or pos + seg_len > n:
+            break
+        payload = raw_bytes[pos + 2 : pos + seg_len]
+        # Comentarios (0xFE) y metadatos APP0..APP15 (0xE0..0xEF)
+        if marker == 0xFE or (0xE0 <= marker <= 0xEF):
+            chunks.append(payload)
+        pos += seg_len
+    return b"\n".join(chunks).decode("latin-1", errors="ignore")
+
+
 def _validate_jpeg_structure(raw_bytes: bytes, safe_name: str) -> None:
     if not raw_bytes.startswith(b"\xff\xd8\xff"):
         raise UploadSecurityError(
@@ -388,10 +420,12 @@ def _validate_jpeg_structure(raw_bytes: bytes, safe_name: str) -> None:
             f"Imagen JPEG '{safe_name}' rechazada: contiene datos ocultos/polyglot tras el cierre EOI."
         )
 
-    # Escanear texto legible fuera de segmentos comprimidos (ej. comentarios COM o EXIF)
-    scan_for_executable_or_shell_payload(
-        raw_bytes.decode("latin-1", errors="ignore"), f"contenido JPEG {safe_name}"
-    )
+    # Escanear únicamente segmentos de metadatos/comentarios antes de SOS (no datos comprimidos Huffman)
+    header_meta_text = _extract_jpeg_header_text(raw_bytes)
+    if header_meta_text:
+        scan_for_executable_or_shell_payload(
+            header_meta_text, f"segmentos JPEG {safe_name}"
+        )
 
     try:
         with Image.open(io.BytesIO(raw_bytes)) as img:
