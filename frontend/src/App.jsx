@@ -106,6 +106,9 @@ export default function App() {
   const [presentationMode, setPresentationMode] = useState(false);
   const [activePitchStep, setActivePitchStep] = useState('ranking');
   const [verifyMode, setVerifyMode] = useState(() => window.location.pathname === '/verificar');
+  const [publicArchMode, setPublicArchMode] = useState(
+    () => window.location.pathname === '/arquitectura-25d'
+  );
   const [initialVerifySeal] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('seal') || '';
@@ -185,12 +188,18 @@ export default function App() {
         if (!user) {
           if (curPath === '/verificar') {
             setVerifyMode(true);
+          } else if (curPath === '/arquitectura-25d') {
+            setPublicArchMode(true);
           } else if (curPath !== '/login') {
             window.history.replaceState({}, '', '/login');
           }
         } else {
+          setVerifyMode(false);
+          setPublicArchMode(false);
           if (curPath === '/verificar') {
             setActiveSection('verify');
+          } else if (curPath === '/arquitectura-25d') {
+            setActiveSection('architecture');
           } else if (curPath === '/login' || curPath === '/') {
             window.history.replaceState({}, '', '/evaluacion');
             setActiveSection('evaluate');
@@ -201,7 +210,10 @@ export default function App() {
       .catch(() => {
         if (!mounted) return;
         setCurrentUser(null);
-        if (window.location.pathname !== '/verificar') {
+        const curPath = window.location.pathname;
+        if (curPath === '/arquitectura-25d') {
+          setPublicArchMode(true);
+        } else if (curPath !== '/verificar') {
           window.history.replaceState({}, '', '/login');
         }
       })
@@ -214,6 +226,7 @@ export default function App() {
     const onPopState = () => {
       const p = window.location.pathname;
       setVerifyMode(p === '/verificar');
+      setPublicArchMode(p === '/arquitectura-25d');
       if (p !== '/login' && PATH_TO_SECTION[p]) {
         setActiveSection(PATH_TO_SECTION[p]);
       }
@@ -241,7 +254,13 @@ export default function App() {
 
   const handleLoginSuccess = (user) => {
     setCurrentUser(user);
-    const nextSection = activeSection || 'evaluate';
+    setVerifyMode(false);
+    setPublicArchMode(false);
+    const nextSection =
+      window.location.pathname === '/arquitectura-25d'
+        ? 'architecture'
+        : activeSection || 'evaluate';
+    setActiveSection(nextSection);
     const nextPath = SECTION_TO_PATH[nextSection] || '/evaluacion';
     window.history.replaceState({}, '', nextPath);
     refreshSidebarBadges();
@@ -605,6 +624,25 @@ export default function App() {
               window.history.pushState({}, '', '/login');
             }}
           />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </div>
+      );
+    }
+    if (publicArchMode) {
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 sm:p-6">
+          <div className="max-w-7xl mx-auto">
+            <Architecture25DView
+              theme={theme}
+              publicDemoOnly
+              onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              onBackToLogin={() => {
+                setPublicArchMode(false);
+                window.history.pushState({}, '', '/login');
+              }}
+              onToast={pushToast}
+            />
+          </div>
           <ToastContainer toasts={toasts} onDismiss={dismissToast} />
         </div>
       );
