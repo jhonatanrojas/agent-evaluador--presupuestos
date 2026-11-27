@@ -18,6 +18,7 @@ from app.models.audit import ProposalEvaluation
 from app.models.proposal import IngestedProposal, ProjectRequirement
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.security.vault import VaultService, sanitize_filename
+from app.services.collusion_detector import analyze_batch_collusion
 from app.services.deterministic_auditor import DeterministicAuditor
 from app.services.exporter import export_report_markdown, export_report_pdf
 from app.services.financial import FinancialNormalizer
@@ -511,6 +512,21 @@ class EvaluationManager:
             return job._report_cache
         return None
 
+    def get_proposal_raw_file(
+        self, evaluation_id: str, proposal_id: str
+    ) -> tuple[str, bytes] | None:
+        """Descifra el archivo original de una propuesta desde la bóveda AES-256-GCM."""
+        job = self.jobs.get(evaluation_id)
+        if job is None:
+            return None
+        project = self.projects.get(job.project_id)
+        if project is None:
+            return None
+        for ref in project.uploaded_proposals:
+            if Path(ref.filename).stem == proposal_id:
+                return ref.filename, self.vault.load_encrypted_file(ref.vault_blob_path)
+        return None
+
     async def _run_job(self, job: EvaluationJob) -> None:
         project = self.projects[job.project_id]
         t_start = time.perf_counter()
@@ -554,6 +570,7 @@ class EvaluationManager:
             sem = asyncio.Semaphore(4)
             completed_count = 0
             ingested_by_id: dict[str, IngestedProposal] = {}
+            raw_files_by_id: dict[str, tuple[str, bytes]] = {}
             processed_timestamps: list[dict[str, str]] = []
 
             async def _process_ref(ref: UploadedProposalRef) -> ProposalEvaluation:
@@ -564,6 +581,7 @@ class EvaluationManager:
                         raw_bytes, filename=ref.filename
                     )
                     ingested_by_id[prop.proposal_id] = prop
+                    raw_files_by_id[prop.proposal_id] = (ref.filename, raw_bytes)
 
                     self._emit_event(
                         job,
@@ -772,6 +790,7 @@ class EvaluationManager:
                 bcv_rate,
                 provider_records,
                 ingested_by_id=ingested_by_id,
+                raw_files_by_id=raw_files_by_id,
                 duration_seconds=duration_seconds,
                 processed_timestamps=processed_timestamps,
             )
@@ -868,6 +887,7 @@ class EvaluationManager:
         bcv_rate: Decimal,
         provider_records: dict[str, dict[str, Any]] | None = None,
         ingested_by_id: dict[str, IngestedProposal] | None = None,
+        raw_files_by_id: dict[str, tuple[str, bytes]] | None = None,
         duration_seconds: float | None = None,
         processed_timestamps: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
@@ -1013,6 +1033,12 @@ class EvaluationManager:
             for ev in discarded_evals
         ]
 
+        collusion_analysis = analyze_batch_collusion(
+            ingested_by_id=ing_map,
+            raw_files_by_id=raw_files_by_id or {},
+            comparative_rows=comparative_table,
+        )
+
         return {
             "evaluation_id": job.evaluation_id,
             "generated_at": _now_iso(),
@@ -1044,5 +1070,6 @@ class EvaluationManager:
             "recommended": recommended,
             "comparative_table": comparative_table,
             "discard_verdicts": discard_verdicts,
+            "collusion_analysis": collusion_analysis,
             "trace_events": job.events,
         }

@@ -162,6 +162,21 @@ class AuditLogRow(Base):
     entry_hash: Mapped[str] = mapped_column(String(64))
 
 
+class IssuedDocumentRow(Base):
+    __tablename__ = "issued_documents"
+
+    seal_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    evaluation_id: Mapped[str] = mapped_column(String(64), index=True)
+    doc_type: Mapped[str] = mapped_column(String(32))
+    pdf_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    dossier_sha256: Mapped[str] = mapped_column(String(64))
+    signature_b64: Mapped[str] = mapped_column(String(128))
+    public_key_fingerprint: Mapped[str] = mapped_column(String(32))
+    issued_by: Mapped[str] = mapped_column(String(64))
+    issued_at: Mapped[str] = mapped_column(String(40))
+    summary_enc: Mapped[str] = mapped_column(Text)
+
+
 def _compute_audit_hash(
     prev_hash: str,
     timestamp: str,
@@ -927,3 +942,73 @@ class PlatformDatabase:
                     }
                 )
             return chain_valid, list(reversed(entries))
+
+    def _issued_row_to_dict(self, row: IssuedDocumentRow) -> dict[str, Any]:
+        summary: dict[str, Any] = {}
+        try:
+            summary = self.vault.decrypt_json(
+                row.summary_enc, aad=f"issued:{row.seal_id}"
+            )
+        except VaultError:
+            summary = {}
+        return {
+            "seal_id": row.seal_id,
+            "evaluation_id": row.evaluation_id,
+            "doc_type": row.doc_type,
+            "pdf_sha256": row.pdf_sha256,
+            "dossier_sha256": row.dossier_sha256,
+            "signature_b64": row.signature_b64,
+            "public_key_fingerprint": row.public_key_fingerprint,
+            "issued_by": row.issued_by,
+            "issued_at": row.issued_at,
+            "summary": summary,
+        }
+
+    def record_issued_document(
+        self,
+        seal_data: dict[str, Any],
+        pdf_sha256: str,
+        issued_by: str,
+        summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persiste el hash SHA-256, firma Ed25519 y resumen cifrado de un acta PDF emitida."""
+        seal_id = str(seal_data["seal_id"])
+        summary_enc = self.vault.encrypt_json(summary, aad=f"issued:{seal_id}")
+        with self.session() as s:
+            row = IssuedDocumentRow(
+                seal_id=seal_id,
+                evaluation_id=str(seal_data["evaluation_id"]),
+                doc_type=str(seal_data["doc_type"]),
+                pdf_sha256=pdf_sha256,
+                dossier_sha256=str(seal_data["dossier_sha256"]),
+                signature_b64=str(seal_data["signature_b64"]),
+                public_key_fingerprint=str(seal_data.get("public_key_fingerprint") or ""),
+                issued_by=issued_by,
+                issued_at=str(seal_data["issued_at"]),
+                summary_enc=summary_enc,
+            )
+            s.merge(row)
+            s.commit()
+        return {
+            "seal_id": seal_id,
+            "pdf_sha256": pdf_sha256,
+            "issued_at": str(seal_data["issued_at"]),
+        }
+
+    def get_issued_document_by_seal(self, seal_id: str) -> dict[str, Any] | None:
+        with self.session() as s:
+            row = s.get(IssuedDocumentRow, seal_id)
+            if row is None:
+                return None
+            return self._issued_row_to_dict(row)
+
+    def get_issued_document_by_pdf_sha256(self, pdf_sha256: str) -> dict[str, Any] | None:
+        with self.session() as s:
+            row = s.scalar(
+                select(IssuedDocumentRow)
+                .where(IssuedDocumentRow.pdf_sha256 == pdf_sha256)
+                .limit(1)
+            )
+            if row is None:
+                return None
+            return self._issued_row_to_dict(row)

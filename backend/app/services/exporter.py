@@ -4,14 +4,71 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+CARACAS_TZ = ZoneInfo("America/Caracas")
+
+
+def _build_seal_flowables(seal_data: dict[str, Any] | None, styles: Any) -> list[Any]:
+    """Construye el bloque visual del Sello Criptográfico QR + SHA-256 + Ed25519."""
+    if not seal_data:
+        return []
+    qr_widget = QrCodeWidget(seal_data["qr_url"])
+    bounds = qr_widget.getBounds()
+    w = max(1.0, bounds[2] - bounds[0])
+    h = max(1.0, bounds[3] - bounds[1])
+    size = 86.0
+    drawing = Drawing(size, size, transform=[size / w, 0, 0, size / h, 0, 0])
+    drawing.add(qr_widget)
+
+    meta_style = ParagraphStyle(
+        "SiaeSealMeta",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=11,
+    )
+    info_html = (
+        f"<b>Sello Criptográfico SIAE:</b> {seal_data['seal_id']}<br/>"
+        f"<b>Fecha Emisión:</b> {seal_data['issued_at']}<br/>"
+        f"<b>SHA-256 Expediente:</b> <font name='Courier'>{seal_data['dossier_sha256'][:32]}...</font><br/>"
+        f"<b>Firma Ed25519:</b> <font name='Courier'>{seal_data['signature_b64'][:32]}...</font><br/>"
+        f"<b>Llave Pública:</b> {seal_data.get('public_key_fingerprint', 'N/D')} | "
+        f"<b>Verificador:</b> {seal_data['qr_url']}<br/>"
+        f"<font size='7' color='#475569'>{seal_data['pdf_marker']}</font>"
+    )
+    seal_table = Table(
+        [[drawing, Paragraph(info_html, meta_style)]],
+        colWidths=[98, 427],
+    )
+    seal_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.75, colors.HexColor("#4F46E5")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    return [
+        Spacer(1, 14),
+        Paragraph("Sello Digital de Integridad (QR · SHA-256 · Ed25519)", styles["Heading3"]),
+        seal_table,
+    ]
 
 
 def export_report_markdown(report: dict[str, Any]) -> str:
@@ -86,11 +143,17 @@ def export_report_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def export_report_pdf(report: dict[str, Any]) -> bytes:
+def export_report_pdf(
+    report: dict[str, Any],
+    seal_data: dict[str, Any] | None = None,
+) -> bytes:
     """Genera el Informe Ejecutivo en PDF listo para presentar y firmar."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
-        buf, pagesize=letter, title="Informe de Factibilidad Financiera"
+        buf,
+        pagesize=letter,
+        title="Informe de Factibilidad Financiera",
+        subject=seal_data["pdf_marker"] if seal_data else "Informe Ejecutivo SIAE",
     )
     styles = getSampleStyleSheet()
     story: list[Any] = []
@@ -202,6 +265,142 @@ def export_report_pdf(report: dict[str, Any]) -> bytes:
         )
     )
     story.append(sign_table)
+    story.extend(_build_seal_flowables(seal_data, styles))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def export_adjudication_oficio_pdf(
+    report: dict[str, Any],
+    seal_data: dict[str, Any] | None = None,
+    actor_name: str = "Comité de Adjudicación",
+) -> bytes:
+    """Genera el Oficio Oficial de Adjudicación institucional listo para firmar."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        title="Oficio Oficial de Adjudicación — SIAE",
+        subject=seal_data["pdf_marker"] if seal_data else "Oficio de Adjudicación SIAE",
+    )
+    styles = getSampleStyleSheet()
+    story: list[Any] = []
+
+    proj = report.get("project") or {}
+    rec = report.get("recommended")
+    summary = report.get("summary") or {}
+    verdicts = report.get("discard_verdicts") or []
+    eval_id = str(report.get("evaluation_id") or "SIAE").upper()
+    today_str = datetime.now(CARACAS_TZ).strftime("%d/%m/%Y")
+    oficio_num = seal_data["seal_id"] if seal_data else f"SIAE-OFIC-{eval_id[:8]}"
+
+    header_style = ParagraphStyle(
+        "OficioHeader", parent=styles["Normal"], fontSize=9, leading=13, textColor=colors.HexColor("#334155")
+    )
+    body_style = ParagraphStyle(
+        "OficioBody", parent=styles["Normal"], fontSize=10, leading=15, spaceAfter=8
+    )
+
+    story.append(Paragraph("SISTEMA INTELIGENTE DE AUDITORÍA Y EVALUACIÓN DE PROPUESTAS (SIAE)", header_style))
+    story.append(Paragraph(f"<b>OFICIO N.° {oficio_num}</b> | Caracas, {today_str}", header_style))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph("OFICIO OFICIAL DE ADJUDICACIÓN", styles["Title"]))
+    story.append(Spacer(1, 8))
+
+    story.append(
+        Paragraph(
+            f"<b>Proceso:</b> {proj.get('name', 'Evaluación de Propuestas')}<br/>"
+            f"<b>Ubicación de Ejecución:</b> {proj.get('location', 'Caracas')}<br/>"
+            f"<b>Tasa Oficial BCV Aplicada:</b> Bs. {float(report.get('bcv_rate_usd_ves') or 50):.2f} / USD<br/>"
+            f"<b>Expediente:</b> {report.get('evaluation_id', '')} | <b>Estado:</b> {proj.get('status', 'En revisión del comité')}",
+            body_style,
+        )
+    )
+    story.append(Spacer(1, 6))
+
+    story.append(Paragraph("CONSIDERANDO", styles["Heading2"]))
+    story.append(
+        Paragraph(
+            f"Que mediante procedimiento de evaluación multimodal auditada se analizaron <b>{summary.get('total', 0)}</b> "
+            f"propuestas recibidas en bóveda cifrada AES-256-GCM, resultando <b>{summary.get('valid_count', 0)}</b> "
+            f"ofertas técnicamente válidas y <b>{summary.get('discarded_count', 0)}</b> propuestas descalificadas "
+            f"conforme a las 7 validaciones deterministas de alcance, aritmética exacta, compatibilidad física/eléctrica, "
+            f"precios de mercado y escudo anti-manipulación IA.",
+            body_style,
+        )
+    )
+    if verdicts:
+        discard_names = ", ".join(str(v.get("provider_name") or v.get("proposal_id")) for v in verdicts[:6])
+        story.append(
+            Paragraph(
+                f"Que quedaron formalmente desestimadas y documentadas en el expediente de auditoría las ofertas de: "
+                f"<i>{discard_names}</i>.",
+                body_style,
+            )
+        )
+
+    story.append(Paragraph("RESUELVE", styles["Heading2"]))
+    if rec:
+        story.append(
+            Paragraph(
+                f"<b>PRIMERO:</b> Adjudicar el presente proceso de contratación a la empresa "
+                f"<b>{rec['provider_name']}</b> (ID: {rec['proposal_id']}, RIF: {rec.get('provider_rif') or 'N/D'}), "
+                f"por obtener el primer lugar técnico-financiero con un puntaje global de "
+                f"<b>{float(rec.get('overall_score') or 0):.1f}/100</b> y un Costo Total Real Ajustado (TCO) de "
+                f"<b>${float(rec['tco_usd']):,.2f} USD</b>, equivalentes a <b>Bs. {float(rec['tco_ves']):,.2f}</b> "
+                f"a la tasa oficial del BCV.",
+                body_style,
+            )
+        )
+        story.append(
+            Paragraph(
+                f"<b>SEGUNDO:</b> Sustentar la presente resolución en el dictamen auditado: "
+                f"<i>{rec.get('dictamen_summary', '')}</i>.",
+                body_style,
+            )
+        )
+    else:
+        story.append(
+            Paragraph(
+                "<b>PRIMERO:</b> Declarar desierto el proceso por no existir ofertas válidas que superen las validaciones obligatorias.",
+                body_style,
+            )
+        )
+
+    story.append(
+        Paragraph(
+            f"<b>TERCERO:</b> Remítase copia certificada a la Unidad de Auditoría Interna y archívese bajo cadena inmutable SHA-256. "
+            f"Emitido por: <b>{actor_name}</b>.",
+            body_style,
+        )
+    )
+    story.append(Spacer(1, 16))
+
+    sign_table = Table(
+        [
+            [
+                "Presidencia del Comité\n\n___________________________\nFirma y Sello",
+                "Consultoría Jurídica\n\n___________________________\nFirma y Sello",
+                "Auditoría Interna\n\n___________________________\nFirma y Sello",
+            ]
+        ],
+        colWidths=[175, 175, 175],
+    )
+    sign_table.setStyle(
+        TableStyle(
+            [
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 10),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#94A3B8")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ]
+        )
+    )
+    story.append(sign_table)
+    story.extend(_build_seal_flowables(seal_data, styles))
 
     doc.build(story)
     return buf.getvalue()

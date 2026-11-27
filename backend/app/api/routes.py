@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ConfigDict
 
@@ -19,10 +20,17 @@ from app.security.auth_rbac import (
     create_access_token,
     resolve_request_user,
 )
+from app.security.document_signer import (
+    build_document_seal,
+    verify_ed25519_signature,
+    verify_uploaded_pdf_against_registry,
+)
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.services.evaluation_store import EvaluationManager
 from app.services.financial import fetch_live_bcv_rate
+from app.services.forensic_xray import extract_xray_analysis, render_proposal_preview
 from app.services.exporter import (
+    export_adjudication_oficio_pdf,
     export_report_csv,
     export_report_markdown,
     export_report_pdf,
@@ -715,23 +723,215 @@ async def download_report_markdown(request: Request, evaluation_id: str) -> Resp
     )
 
 
+def _build_issued_summary(report: dict[str, Any]) -> dict[str, Any]:
+    proj = report.get("project") or {}
+    rec = report.get("recommended") or {}
+    return {
+        "project_name": proj.get("name", ""),
+        "location": proj.get("location", ""),
+        "status": proj.get("status", ""),
+        "recommended_provider": rec.get("provider_name") if rec else "",
+        "recommended_tco_usd": rec.get("tco_usd") if rec else None,
+        "recommended_tco_ves": rec.get("tco_ves") if rec else None,
+    }
+
+
 @api_router.get("/reports/{evaluation_id}/pdf")
 async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
-    resolve_request_user(request, require_auth=True)
+    user = resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     if evaluation_id not in mgr.jobs:
         raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
     report = mgr.get_report(evaluation_id)
     if report is None:
         raise HTTPException(status_code=409, detail="El informe aún no está listo.")
-    pdf_bytes = export_report_pdf(report)
+    seal_data = build_document_seal(
+        mgr.vault,
+        report,
+        doc_type="informe_pdf",
+        verify_base_url=str(request.base_url),
+    )
+    pdf_bytes = export_report_pdf(report, seal_data=seal_data)
+    pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+    mgr.db.record_issued_document(
+        seal_data=seal_data,
+        pdf_sha256=pdf_sha256,
+        issued_by=user.username,
+        summary=_build_issued_summary(report),
+    )
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="report.pdf_issued",
+        resource_type="issued_document",
+        resource_id=seal_data["seal_id"],
+        details={"evaluation_id": evaluation_id, "pdf_sha256": pdf_sha256},
+    )
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="informe_{evaluation_id}.pdf"'
+            "Content-Disposition": f'attachment; filename="informe_{evaluation_id}.pdf"',
+            "X-SIAE-Seal-Id": seal_data["seal_id"],
+            "X-SIAE-Pdf-Sha256": pdf_sha256,
         },
     )
+
+
+@api_router.get("/reports/{evaluation_id}/oficio-pdf")
+async def download_adjudication_oficio_pdf(
+    request: Request, evaluation_id: str
+) -> Response:
+    user = resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    if evaluation_id not in mgr.jobs:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+    seal_data = build_document_seal(
+        mgr.vault,
+        report,
+        doc_type="oficio_pdf",
+        verify_base_url=str(request.base_url),
+    )
+    pdf_bytes = export_adjudication_oficio_pdf(
+        report,
+        seal_data=seal_data,
+        actor_name=user.full_name or user.username,
+    )
+    pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+    mgr.db.record_issued_document(
+        seal_data=seal_data,
+        pdf_sha256=pdf_sha256,
+        issued_by=user.username,
+        summary=_build_issued_summary(report),
+    )
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="report.oficio_issued",
+        resource_type="issued_document",
+        resource_id=seal_data["seal_id"],
+        details={"evaluation_id": evaluation_id, "pdf_sha256": pdf_sha256},
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="oficio_adjudicacion_{evaluation_id}.pdf"',
+            "X-SIAE-Seal-Id": seal_data["seal_id"],
+            "X-SIAE-Pdf-Sha256": pdf_sha256,
+        },
+    )
+
+
+@api_router.post("/verify/document")
+async def verify_document_pdf(
+    request: Request, file: UploadFile = File(...)
+) -> dict[str, Any]:
+    """Verifica la autenticidad SHA-256 + Ed25519 de un Acta u Oficio PDF descargado."""
+    mgr = _manager(request)
+    raw_bytes = await file.read()
+    max_bytes = get_settings().max_upload_size_mb * 1024 * 1024
+    if not raw_bytes or len(raw_bytes) > max_bytes:
+        raise HTTPException(status_code=400, detail="Archivo PDF vacío o fuera de límite.")
+    if not raw_bytes[:16].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="El archivo enviado no es un PDF válido.")
+    return verify_uploaded_pdf_against_registry(mgr.vault, mgr.db, raw_bytes)
+
+
+@api_router.get("/verify/seal/{seal_id}")
+async def verify_document_by_seal(request: Request, seal_id: str) -> dict[str, Any]:
+    """Consulta el estado criptográfico de un sello emitido (escaneo directo del QR)."""
+    mgr = _manager(request)
+    rec = mgr.db.get_issued_document_by_seal(seal_id.strip().upper())
+    if rec is None:
+        return {
+            "authentic": False,
+            "status": "unknown",
+            "message": f"No existe registro oficial emitido con el sello '{seal_id}'.",
+            "seal_id": seal_id,
+            "ed25519_valid": False,
+            "summary": {},
+        }
+    ed_ok = verify_ed25519_signature(
+        mgr.vault,
+        seal_id=rec["seal_id"],
+        evaluation_id=rec["evaluation_id"],
+        doc_type=rec["doc_type"],
+        dossier_sha256=rec["dossier_sha256"],
+        issued_at=rec["issued_at"],
+        signature_b64=rec["signature_b64"],
+    )
+    return {
+        "authentic": ed_ok,
+        "status": "authentic" if ed_ok else "tampered",
+        "message": (
+            "SELLO OFICIAL VERIFICADO: Firma Ed25519 válida. Sube el PDF original para comprobar su SHA-256 byte a byte."
+            if ed_ok
+            else "ALERTA: Firma Ed25519 inválida para este sello."
+        ),
+        "seal_id": rec["seal_id"],
+        "doc_type": rec["doc_type"],
+        "evaluation_id": rec["evaluation_id"],
+        "expected_sha256": rec["pdf_sha256"],
+        "dossier_sha256": rec["dossier_sha256"],
+        "public_key_fingerprint": rec.get("public_key_fingerprint", ""),
+        "ed25519_valid": ed_ok,
+        "issued_at": rec["issued_at"],
+        "issued_by": rec["issued_by"],
+        "summary": rec.get("summary") or {},
+    }
+
+
+@api_router.get("/evaluations/{evaluation_id}/proposals/{proposal_id}/preview")
+async def get_proposal_preview_image(
+    request: Request,
+    evaluation_id: str,
+    proposal_id: str,
+    page: int = Query(1, ge=1, le=50),
+) -> Response:
+    """Renderiza en memoria una vista PNG segura del documento original para Rayos X Forense."""
+    resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    raw_entry = mgr.get_proposal_raw_file(evaluation_id, proposal_id)
+    if raw_entry is None:
+        raise HTTPException(status_code=404, detail="Archivo original de propuesta no encontrado.")
+    filename, raw_bytes = raw_entry
+    try:
+        png_bytes, media_type = render_proposal_preview(raw_bytes, filename, page=page)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=png_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@api_router.get("/evaluations/{evaluation_id}/proposals/{proposal_id}/xray")
+async def get_proposal_xray_overlays(
+    request: Request,
+    evaluation_id: str,
+    proposal_id: str,
+    page: int = Query(1, ge=1, le=50),
+) -> dict[str, Any]:
+    """Retorna capas forenses (Prompt Injection oculto, choques HW/energía, aritmética)."""
+    resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Reporte de evaluación no disponible.")
+    row = next(
+        (r for r in report.get("comparative_table", []) if r.get("proposal_id") == proposal_id),
+        None,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Propuesta no encontrada en este expediente.")
+    raw_entry = mgr.get_proposal_raw_file(evaluation_id, proposal_id)
+    filename, raw_bytes = raw_entry if raw_entry else (row.get("filename") or "", None)
+    return extract_xray_analysis(raw_bytes, filename, row, page=page)
 
 
 @api_router.get("/reports/{evaluation_id}/xlsx")
