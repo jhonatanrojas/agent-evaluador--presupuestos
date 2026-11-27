@@ -38,6 +38,11 @@ from app.services.exporter import (
     export_report_xlsx,
 )
 from app.services.ingestor import IngestionError
+from app.services.verdict_tts import (
+    VerdictTTSError,
+    build_verdict_script,
+    synthesize_spanish_mp3,
+)
 
 api_router = APIRouter(prefix="/api/v1", tags=["evaluations"])
 
@@ -812,6 +817,32 @@ async def download_report_pdf(request: Request, evaluation_id: str) -> Response:
             "X-SIAE-Seal-Id": seal_data["seal_id"],
             "X-SIAE-Pdf-Sha256": pdf_sha256,
         },
+    )
+
+
+@api_router.get("/reports/{evaluation_id}/verdict-audio")
+async def get_verdict_audio(request: Request, evaluation_id: str) -> Response:
+    """Genera audio MP3 natural en español del dictamen de comité (permite todos los roles autenticados)."""
+    resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    if evaluation_id not in mgr.jobs:
+        raise HTTPException(status_code=404, detail="Evaluación no encontrada.")
+    report = mgr.get_report(evaluation_id)
+    if report is None:
+        raise HTTPException(status_code=409, detail="El informe aún no está listo.")
+    script = build_verdict_script(report)
+    if not script:
+        raise HTTPException(
+            status_code=400, detail="El expediente no posee proveedor recomendado."
+        )
+    try:
+        mp3_bytes = await synthesize_spanish_mp3(script)
+    except VerdictTTSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return Response(
+        content=mp3_bytes,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 

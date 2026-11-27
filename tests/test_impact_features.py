@@ -307,3 +307,113 @@ def test_analyze_context_pdf_with_llm_and_fallback_and_size_limit(tmp_path: Path
         files={"project_file": ("proyecto.pdf", pdf_bytes, "application/pdf")},
     )
     assert res_rbac.status_code == 403
+
+
+def test_verdict_audio_script_and_endpoint(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import httpx
+    from app.services.verdict_tts import (
+        VerdictTTSError,
+        _split_tts_chunks,
+        build_verdict_script,
+        synthesize_spanish_mp3,
+    )
+
+    sample_report_one = {
+        "project": {"name": "Dotación Lab 2026"},
+        "recommended": {
+            "proposal_id": "Prop_A",
+            "provider_name": "Grupo Digital Miranda C.A.",
+            "tco_usd": 14000.0,
+            "tco_ves": 700000.0,
+        },
+        "comparative_table": [
+            {"proposal_id": "Prop_A", "status": "valid", "tco_usd": 14000.0},
+            {"proposal_id": "Prop_B", "status": "valid", "tco_usd": 17500.0},
+        ],
+        "discard_verdicts": [{"proposal_id": "Prop_C", "reasons": ["Socket incompatible"]}],
+    }
+    script_one = build_verdict_script(sample_report_one)
+    assert "Grupo Digital Miranda C.A." in script_one
+    assert "Banco Central de Venezuela" in script_one
+    assert "neutralizó 1 hallazgo de riesgo o descarte" in script_one
+    assert ".00 " not in script_one
+
+    chunks = _split_tts_chunks(script_one, max_chars=180)
+    assert len(chunks) >= 2
+    assert all(len(c) <= 180 for c in chunks)
+
+    # Verificar síntesis con MockTransport
+    fake_mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00MOCKMP3"
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, content=fake_mp3, headers={"content-type": "audio/mpeg"})
+    )
+    synthesized = asyncio.run(synthesize_spanish_mp3("Prueba de locución corta.", transport=transport))
+    assert synthesized == fake_mp3
+
+    # Endpoint REST /reports/{evaluation_id}/verdict-audio
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    app = create_app(vault=vault, db_path=tmp_path / "app.db")
+    client = TestClient(app)
+    headers = _login(client, "evaluador", "Evaluador2026!")
+
+    run_res = client.post(
+        "/api/v1/evaluations/run",
+        headers=headers,
+        data={
+            "project_name": "Lab Audio Dictamen",
+            "location": "Caracas",
+            "bcv_rate_usd_ves": "50.00",
+            "enable_live_web": "false",
+        },
+        files=[
+            (
+                "proposals",
+                (
+                    "Propuesta_923_Grupo_Digital_Miranda_CA.pdf",
+                    (PROPUESTAS_DIR / "Propuesta_923_Grupo_Digital_Miranda_CA.pdf").read_bytes(),
+                    "application/pdf",
+                ),
+            ),
+            (
+                "proposals",
+                (
+                    "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
+                    (PROPUESTAS_DIR / "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf").read_bytes(),
+                    "application/pdf",
+                ),
+            ),
+        ],
+    )
+    assert run_res.status_code == 202, run_res.text
+    eval_id = run_res.json()["evaluation_id"]
+    with client.stream("GET", f"/api/v1/evaluations/{eval_id}/stream", headers=headers) as s:
+        "".join(s.iter_text())
+
+    async def _fake_tts(text: str, **kwargs) -> bytes:
+        assert "Dictamen del Comité" in text
+        return fake_mp3
+
+    monkeypatch.setattr("app.api.routes.synthesize_spanish_mp3", _fake_tts)
+
+    auditor_headers = _login(client, "auditor", "Auditor2026!")
+    audio_res = client.get(
+        f"/api/v1/reports/{eval_id}/verdict-audio",
+        headers=auditor_headers,
+    )
+    assert audio_res.status_code == 200
+    assert audio_res.headers["content-type"].startswith("audio/mpeg")
+    assert audio_res.content == fake_mp3
+
+    res_404 = client.get("/api/v1/reports/no-existe-123/verdict-audio", headers=headers)
+    assert res_404.status_code == 404
+
+    async def _failing_tts(text: str, **kwargs) -> bytes:
+        raise VerdictTTSError("Sin salida externa")
+
+    monkeypatch.setattr("app.api.routes.synthesize_spanish_mp3", _failing_tts)
+    res_503 = client.get(f"/api/v1/reports/{eval_id}/verdict-audio", headers=headers)
+    assert res_503.status_code == 503

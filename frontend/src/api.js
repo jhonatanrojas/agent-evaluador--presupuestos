@@ -417,3 +417,19 @@ export async function analyzeProjectContextPdf(file) {
   if (!res.ok) throw new Error(body.detail || 'No se pudo analizar el PDF de contexto');
   return body;
 }
+
+export async function fetchVerdictAudioBlobUrl(evaluationId) {
+  const res = await fetch(
+    `${API_BASE}/reports/${encodeURIComponent(evaluationId)}/verdict-audio`,
+    {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'No se pudo sintetizar el audio del dictamen');
+  }
+  const blob = await res.blob();
+  return window.URL.createObjectURL(blob);
+}
