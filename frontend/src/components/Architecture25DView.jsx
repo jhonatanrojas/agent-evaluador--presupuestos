@@ -2,10 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Cpu,
   ExternalLink,
   FileCode2,
@@ -16,7 +14,6 @@ import {
   Lock,
   LogIn,
   Maximize2,
-  Mic,
   Minimize2,
   Moon,
   Pause,
@@ -713,7 +710,6 @@ export function Architecture25DView({
   const [hoveredId, setHoveredId] = useState(null);
   const [viewMode, setViewMode] = useState('replay'); // 'replay' | 'shield' | 'tool_loop'
   const [paused, setPaused] = useState(false);
-  const [juryOpen, setJuryOpen] = useState(true);
   const [fps, setFps] = useState(60);
   const [replayEpoch, setReplayEpoch] = useState(0);
   const [hudMarkers, setHudMarkers] = useState([]);
@@ -1425,24 +1421,8 @@ export function Architecture25DView({
           ))}
         </div>
 
-        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setJuryOpen((v) => !v)}
-            aria-expanded={juryOpen}
-            className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-bold text-indigo-900 dark:text-indigo-200"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Mic className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              🎙️ Guion para el Jurado
-            </span>
-            {juryOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
-          {juryOpen && (
-            <div className="px-3.5 pb-3 text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed border-t border-indigo-200/70 dark:border-indigo-500/20 pt-2">
-              “{selectedModule.jury_script}”
-            </div>
-          )}
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 px-3.5 py-3 text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed">
+          {selectedModule.jury_script}
         </div>
       </div>
     );
