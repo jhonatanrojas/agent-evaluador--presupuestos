@@ -1,49 +1,49 @@
 {
   "reto": "propuesta_servicios",
   "repositorio": "grupo/usb/usb_grupo5/propuesta_servicios",
-  "commit": "cadf32b653cb8d3152f756bb2e495ca79622a7a0",
-  "inicio": "2026-11-27T17:29:12-04:00",
-  "fin": "2026-11-27T17:30:02-04:00",
+  "commit": "1c8cf08709889bda241dcac4117e0eae09549676",
+  "inicio": "2026-11-27T17:54:57-04:00",
+  "fin": "2026-11-27T17:56:30-04:00",
   "procesados": [
     {
       "archivo": "Propuesta_147_Oficina_Basica_Tech_CA.png",
-      "hora": "2026-11-27T17:29:20-04:00"
+      "hora": "2026-11-27T17:55:21-04:00"
     },
     {
       "archivo": "Propuesta_195_Consorcio_Enterprise_Caracas_SA.pdf",
-      "hora": "2026-11-27T17:29:14-04:00"
+      "hora": "2026-11-27T17:54:58-04:00"
     },
     {
       "archivo": "Propuesta_284_Licencias__Hardware_Global_CA.pdf",
-      "hora": "2026-11-27T17:29:14-04:00"
+      "hora": "2026-11-27T17:54:58-04:00"
     },
     {
       "archivo": "Propuesta_376_Soluciones_Tecnologicas_Merida_CA.png",
-      "hora": "2026-11-27T17:29:24-04:00"
+      "hora": "2026-11-27T17:55:07-04:00"
     },
     {
       "archivo": "Propuesta_519_Saldos__Remates_TI_CA.png",
-      "hora": "2026-11-27T17:29:40-04:00"
+      "hora": "2026-11-27T17:55:08-04:00"
     },
     {
       "archivo": "Propuesta_628_DataCenter__Workstations_CA.xlsx",
-      "hora": "2026-11-27T17:29:14-04:00"
+      "hora": "2026-11-27T17:54:58-04:00"
     },
     {
       "archivo": "Propuesta_712_MegaPC_Directo_CA.jpg",
-      "hora": "2026-11-27T17:29:57-04:00"
+      "hora": "2026-11-27T17:56:25-04:00"
     },
     {
       "archivo": "Propuesta_761_NovaTech_Soluciones_Integrales_CA.png",
-      "hora": "2026-11-27T17:29:25-04:00"
+      "hora": "2026-11-27T17:55:21-04:00"
     },
     {
       "archivo": "Propuesta_853_Importadora_Relampago_Logistic_CA.xlsx",
-      "hora": "2026-11-27T17:29:14-04:00"
+      "hora": "2026-11-27T17:54:58-04:00"
     },
     {
       "archivo": "Propuesta_904_Vertice_Sistemas_Integrados_CA.jpg",
-      "hora": "2026-11-27T17:29:34-04:00"
+      "hora": "2026-11-27T17:55:16-04:00"
     }
   ],
   "ranking": [
