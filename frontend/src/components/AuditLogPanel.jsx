@@ -7,12 +7,11 @@ import {
   Check,
   Lock,
   Search,
-  LogIn,
 } from 'lucide-react';
 import { listAuditLogs } from '../api';
 import { ROLE_META, cleanText, formatDateTime } from '../utils/format';
 
-export function AuditLogPanel({ currentUser, onOpenLogin }) {
+export function AuditLogPanel({ currentUser, onToast }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,13 +21,21 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
   const [search, setSearch] = useState('');
   const [copiedId, setCopiedId] = useState(null);
 
-  const load = async () => {
+  const load = async (manual = false) => {
     setError('');
     setLoading(true);
     try {
       const res = await listAuditLogs();
       setData(res);
       setVerifiedAt(new Date().toLocaleTimeString('es-VE'));
+      if (manual) {
+        onToast?.(
+          res.chain_valid
+            ? `Integridad verificada: ${res.total} hashes SHA-256 válidos.`
+            : 'Alerta: discrepancia detectada en la cadena SHA-256.',
+          res.chain_valid ? 'success' : 'error'
+        );
+      }
     } catch (err) {
       setError(err.message);
       setData(null);
@@ -38,7 +45,7 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
   };
 
   useEffect(() => {
-    load();
+    if (currentUser) load(false);
   }, [currentUser]);
 
   const entries = data?.entries || [];
@@ -73,6 +80,7 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
     try {
       await navigator.clipboard.writeText(hash);
       setCopiedId(id);
+      onToast?.('Hash SHA-256 copiado al portapapeles.', 'info');
       setTimeout(() => setCopiedId(null), 1500);
     } catch {
       // ignore
@@ -80,27 +88,27 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
   };
 
   return (
-    <section className="space-y-5">
-      {/* Banner superior de Verificación Criptográfica */}
+    <section className="space-y-6">
+      {/* Banner de Estado Criptográfico */}
       <div
-        className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm ${
+        className={`rounded-xl border p-6 flex flex-wrap items-center justify-between gap-4 shadow-sm ${
           error
-            ? 'bg-white dark:bg-slate-900/90 border-slate-200 dark:border-slate-800'
+            ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
             : data?.chain_valid
-            ? 'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-500/40'
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800'
             : data
-            ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800'
-            : 'bg-white dark:bg-slate-900/90 border-slate-200 dark:border-slate-800'
+            ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
         }`}
       >
         <div className="flex items-start gap-3">
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${
+            className={`w-10 h-10 rounded-lg flex items-center justify-center border shrink-0 ${
               error
-                ? 'bg-amber-50 border-amber-200 text-amber-600 dark:bg-amber-500/15 dark:border-amber-500/30 dark:text-amber-400'
+                ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300'
                 : data?.chain_valid
-                ? 'bg-emerald-100 border-emerald-300 text-emerald-700 dark:bg-emerald-500/20 dark:border-emerald-500/40 dark:text-emerald-300'
-                : 'bg-rose-100 border-rose-300 text-rose-700 dark:bg-rose-500/20 dark:border-rose-500/40 dark:text-rose-300'
+                ? 'bg-emerald-100 border-emerald-300 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/40 dark:text-emerald-200'
+                : 'bg-rose-100 border-rose-300 text-rose-800 dark:bg-rose-500/20 dark:border-rose-500/40 dark:text-rose-200'
             }`}
           >
             {error ? (
@@ -112,77 +120,78 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
             )}
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
               {error
-                ? 'Bitácora Inmutable de Auditoría (SHA-256 + AES-256-GCM)'
+                ? 'Bitácora y Seguridad (SHA-256 + Bóveda AES-256-GCM)'
                 : data?.chain_valid
-                ? '✅ Cadena de Hashes SHA-256 Íntegra · Almacenamiento AES-256-GCM Activo'
+                ? 'Cadena de Hashes SHA-256 Íntegra · Bóveda AES-256-GCM Activa'
                 : data
-                ? '🚨 ALERTA DE INTEGRIDAD: Cadena SHA-256 alterada'
+                ? 'ALERTA DE INTEGRIDAD: Cadena SHA-256 alterada'
                 : 'Verificando Integridad Criptográfica...'}
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 mt-0.5">
               {data
                 ? `${data.total} registro(s) encadenados verificados.${
                     verifiedAt ? ` Última verificación: ${verifiedAt}.` : ''
                   }`
-                : 'Cada acción del agente y del comité queda encadenada criptográficamente.'}
+                : 'Cada acción del agente y del comité queda encadenada criptográficamente en reposo.'}
             </p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={load}
+          onClick={() => load(true)}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition"
+          className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition disabled:opacity-60"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Verificar Integridad Ahora
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          <span>Verificar Integridad Ahora</span>
         </button>
       </div>
 
       {/* Contenido de Bitácora */}
-      <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm dark:shadow-xl">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 shadow-sm">
         {error ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl px-4 py-4">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <span>
-                {error} (Inicia sesión con rol <strong>Auditor</strong>,{' '}
-                <strong>Evaluador</strong> o <strong>Comité Aprobador</strong>).
-              </span>
-            </div>
-            {onOpenLogin && (
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Iniciar Sesión
-              </button>
-            )}
+          <div className="flex items-center gap-2.5 text-sm font-medium text-amber-900 dark:text-amber-100 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-4 py-4">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <span>
+              {error} (Esta vista requiere perfil <strong>Auditor</strong>,{' '}
+              <strong>Evaluador</strong> o <strong>Comité de Adjudicación</strong>).
+            </span>
+          </div>
+        ) : loading && entries.length === 0 ? (
+          <div className="space-y-2.5" aria-busy="true">
+            {[1, 2, 3, 4].map((i) => (
+              <div
+                key={i}
+                className="h-10 rounded-lg bg-slate-100 dark:bg-slate-800/60 animate-pulse"
+              />
+            ))}
           </div>
         ) : (
           <>
-            {/* Filtros */}
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <label htmlFor="audit-search" className="sr-only">
+                  Filtrar bitácora
+                </label>
                 <input
+                  id="audit-search"
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filtrar por recurso, acción o hash..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  placeholder="Filtrar por recurso, acción o hash SHA-256..."
+                  className="w-full h-10 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
                 />
               </div>
 
               <select
+                aria-label="Filtrar por usuario"
                 value={userFilter}
                 onChange={(e) => setUserFilter(e.target.value)}
-                className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs text-slate-900 dark:text-white"
               >
                 <option value="all">Todos los usuarios</option>
                 {usersList.map((u) => (
@@ -193,9 +202,10 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
               </select>
 
               <select
+                aria-label="Filtrar por acción"
                 value={actionFilter}
                 onChange={(e) => setActionFilter(e.target.value)}
-                className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                className="h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3 text-xs text-slate-900 dark:text-white"
               >
                 <option value="all">Todas las acciones</option>
                 {actionsList.map((a) => (
@@ -206,31 +216,30 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
               </select>
             </div>
 
-            {/* Tabla limpia */}
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="text-[11px] uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
+                <thead className="text-xs uppercase text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
                   <tr>
-                    <th className="py-2.5 px-3">ID</th>
-                    <th className="py-2.5 px-3">Fecha / Hora</th>
-                    <th className="py-2.5 px-3">Usuario / Rol</th>
-                    <th className="py-2.5 px-3">Acción</th>
-                    <th className="py-2.5 px-3">Recurso</th>
-                    <th className="py-2.5 px-3 text-right">Hash SHA-256</th>
+                    <th className="py-3 px-3">ID</th>
+                    <th className="py-3 px-3">Fecha / Hora</th>
+                    <th className="py-3 px-3">Usuario / Rol</th>
+                    <th className="py-3 px-3">Acción</th>
+                    <th className="py-3 px-3">Recurso</th>
+                    <th className="py-3 px-3 text-right">Hash SHA-256</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/70">
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredEntries.map((row) => {
                     const roleMeta = ROLE_META[row.role];
                     return (
                       <tr
                         key={row.id}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition"
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
                       >
-                        <td className="py-2.5 px-3 font-mono text-slate-500 dark:text-slate-400">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                           #{row.id}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           {formatDateTime(row.timestamp)}
                         </td>
                         <td className="py-2.5 px-3">
@@ -239,33 +248,34 @@ export function AuditLogPanel({ currentUser, onOpenLogin }) {
                               {cleanText(row.username, 'sistema')}
                             </span>
                             <span
-                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              className={`text-xs font-bold px-2 py-0.5 rounded border ${
                                 roleMeta?.cls ||
-                                'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                                'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                               }`}
                             >
                               {roleMeta?.badge || cleanText(row.role, 'sistema')}
                             </span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 font-mono font-semibold text-blue-700 dark:text-cyan-300">
+                        <td className="py-2.5 px-3 font-mono font-semibold text-indigo-700 dark:text-indigo-300">
                           {cleanText(row.action)}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300">
                           {cleanText(row.resource_type)}:{cleanText(row.resource_id)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                           <button
                             type="button"
                             onClick={() => copyHash(row.id, row.entry_hash)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-950 dark:hover:bg-slate-800 dark:text-slate-400 border border-slate-200 dark:border-slate-800 transition"
+                            aria-label={`Copiar hash SHA-256 del registro ${row.id}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
                             title="Copiar hash SHA-256 completo"
                           >
                             <span>{cleanText(row.entry_hash).slice(0, 14)}…</span>
                             {copiedId === row.id ? (
-                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                             ) : (
-                              <Copy className="w-3 h-3" />
+                              <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </td>
