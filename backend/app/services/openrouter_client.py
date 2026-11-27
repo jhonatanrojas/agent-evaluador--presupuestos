@@ -138,17 +138,19 @@ class OpenRouterClient:
     ) -> dict[str, Any]:
         headers = self._build_headers()
         current_payload = dict(payload)
+        attempt_timeout = min(float(self.timeout_seconds), 45.0)
 
         async with self._semaphore:
-            async with httpx.AsyncClient(
-                timeout=self.timeout_seconds,
-                transport=self._transport,
-            ) as client:
-                last_error: Exception | None = None
-                for attempt in range(self.max_retries):
-                    try:
-                        response = await client.post(
-                            endpoint, headers=headers, json=current_payload
+            last_error: Exception | None = None
+            for attempt in range(self.max_retries):
+                try:
+                    async with httpx.AsyncClient(
+                        timeout=attempt_timeout,
+                        transport=self._transport,
+                    ) as client:
+                        response = await asyncio.wait_for(
+                            client.post(endpoint, headers=headers, json=current_payload),
+                            timeout=attempt_timeout,
                         )
                         if (
                             response.status_code == 400
@@ -156,8 +158,11 @@ class OpenRouterClient:
                         ):
                             # Algunos proveedores en OpenRouter no aceptan response_format
                             current_payload.pop("response_format", None)
-                            response = await client.post(
-                                endpoint, headers=headers, json=current_payload
+                            response = await asyncio.wait_for(
+                                client.post(
+                                    endpoint, headers=headers, json=current_payload
+                                ),
+                                timeout=attempt_timeout,
                             )
                         if response.status_code in _RETRYABLE_STATUS_CODES:
                             last_error = OpenRouterError(
@@ -172,16 +177,20 @@ class OpenRouterClient:
                                 f"Error OpenRouter HTTP {response.status_code}: {response.text[:300]}"
                             )
                         return response.json()
-                    except (httpx.TimeoutException, httpx.TransportError) as exc:
-                        last_error = exc
-                        if attempt < self.max_retries - 1:
-                            await asyncio.sleep(0.5 * (2**attempt))
-                            continue
-                        raise OpenRouterError(
-                            f"Fallo de red hacia OpenRouter: {exc}"
-                        ) from exc
+                except (
+                    asyncio.TimeoutError,
+                    httpx.TimeoutException,
+                    httpx.TransportError,
+                ) as exc:
+                    last_error = exc
+                    if attempt < self.max_retries - 1:
+                        await asyncio.sleep(0.5 * (2**attempt))
+                        continue
+                    raise OpenRouterError(
+                        f"Fallo de red hacia OpenRouter: {exc}"
+                    ) from exc
 
-                raise OpenRouterError(f"Fallo agotando reintentos: {last_error}")
+            raise OpenRouterError(f"Fallo agotando reintentos: {last_error}")
 
     async def _post_chat_completions(self, payload: dict[str, Any]) -> dict[str, Any]:
         data = await self._post_with_retry(
