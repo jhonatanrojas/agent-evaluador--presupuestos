@@ -1267,7 +1267,6 @@ export function FeasibilityReport({
             totalProposals={summary.total}
             enableLiveWeb={report.enable_live_web}
             report={report}
-            defaultCollapsed={false}
             title="Consola Técnica SSE Completa (Registro de Auditoría)"
           />
         </div>
