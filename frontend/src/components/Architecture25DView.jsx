@@ -600,13 +600,13 @@ function drawPolygon(ctx, pts) {
   ctx.closePath();
 }
 
-function drawLabelPill(ctx, text, x, y, bg, fg, border = null, font = '700 10px Inter, system-ui, sans-serif') {
+function drawLabelPill(ctx, text, x, y, bg, fg, border = null, font = '700 11px Inter, system-ui, sans-serif') {
   ctx.save();
   ctx.font = font;
   const metrics = ctx.measureText(text);
-  const padX = 6;
+  const padX = 7;
   const w = metrics.width + padX * 2;
-  const h = 16;
+  const h = 20;
   const rx = x - w / 2;
   const ry = y - h / 2;
 
@@ -1020,7 +1020,7 @@ export function Architecture25DView({
       ctx.fillRect(0, 0, width, height);
 
       const rightReservedPx =
-        st.isFullscreen && st.showFullscreenDetail && width >= 1024 ? 420 : 0;
+        st.isFullscreen && st.showFullscreenDetail && width >= 1024 ? 460 : 0;
       const { ox, oy, scale } = computeSceneTransform(width, height, rightReservedPx);
 
       // Grilla isométrica de suelo
@@ -1154,12 +1154,12 @@ export function Architecture25DView({
 
         const topCenter = iso(b.gx + b.w * 0.5, b.gy + b.d * 0.5, z1 + 0.05, ox, oy, scale);
         ctx.textAlign = 'center';
-        ctx.font = `800 ${Math.max(10, Math.round(scale * 0.28))}px Inter, system-ui, sans-serif`;
+        ctx.font = `800 ${Math.max(11.5, Math.round(scale * 0.31))}px Inter, system-ui, sans-serif`;
         ctx.fillStyle = isDark ? '#ffffff' : '#0f172a';
-        ctx.fillText(b.shortTitle, topCenter.x, topCenter.y - 4);
-        ctx.font = `600 ${Math.max(8.5, Math.round(scale * 0.22))}px ui-monospace, monospace`;
+        ctx.fillText(b.shortTitle, topCenter.x, topCenter.y - 5);
+        ctx.font = `600 ${Math.max(10, Math.round(scale * 0.24))}px ui-monospace, monospace`;
         ctx.fillStyle = isDark ? '#e2e8f0' : '#1e293b';
-        ctx.fillText(b.subtitle, topCenter.x, topCenter.y + 10);
+        ctx.fillText(b.subtitle, topCenter.x, topCenter.y + 11);
 
         if (b.hasOrbit) {
           const cx = b.gx + b.w * 0.5;
@@ -1197,11 +1197,11 @@ export function Architecture25DView({
               ctx,
               tool.label,
               sat.x,
-              sat.y - 14,
-              isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+              sat.y - 16,
+              isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)',
               isDark ? '#f1f5f9' : '#0f172a',
               tCol,
-              '700 9.5px ui-monospace, monospace'
+              '700 11px ui-monospace, monospace'
             );
           });
         }
@@ -1287,10 +1287,10 @@ export function Architecture25DView({
           labelTxt,
           screenPt.x,
           screenPt.y - r * 1.65,
-          isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+          isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)',
           isDark ? '#f8fafc' : '#0f172a',
           pktColor,
-          '700 9px Inter, system-ui, sans-serif'
+          '700 10.5px Inter, system-ui, sans-serif'
         );
       }
 
@@ -1368,60 +1368,60 @@ export function Architecture25DView({
   const renderModuleDetailBody = (compact = false) => {
     if (!selectedModule) return null;
     return (
-      <div className={compact ? 'space-y-3.5' : 'space-y-4'}>
+      <div className={compact ? 'space-y-4' : 'space-y-4'}>
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            <span className="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
               Módulo {selectedModule.step} de {modules.length}
             </span>
-            <h2 className={`${compact ? 'text-base' : 'text-lg'} font-extrabold text-slate-900 dark:text-white`}>
+            <h2 className={`${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} font-extrabold text-slate-900 dark:text-white mt-0.5`}>
               {selectedModule.title}
             </h2>
           </div>
-          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+          <span className="px-3 py-1 rounded-full text-xs sm:text-sm font-semibold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
             {selectedModule.badge}
           </span>
         </div>
 
-        <p className={`${compact ? 'text-xs sm:text-sm' : 'text-sm'} text-slate-700 dark:text-slate-300 leading-relaxed`}>
+        <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 leading-relaxed">
           {selectedModule.tech_summary}
         </p>
 
-        <div className="space-y-1.5">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <FileCode2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+        <div className="space-y-2">
+          <div className="text-xs sm:text-[13px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+            <FileCode2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             Archivos Fuente Reales en el Repositorio
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {(selectedModule.files || []).map((f) => (
               <span
                 key={f.path}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs sm:text-[13px] text-slate-800 dark:text-slate-200"
               >
                 <span>{f.path}</span>
                 {f.loc > 0 && (
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">({f.loc} LOC)</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">({f.loc} LOC)</span>
                 )}
               </span>
             ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {(selectedModule.live_kpis || []).map((kpi) => (
             <div
               key={kpi.label}
-              className="rounded-xl p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+              className="rounded-xl p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
             >
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">{kpi.label}</div>
-              <div className="text-xs sm:text-sm font-extrabold font-mono text-slate-900 dark:text-white mt-0.5 truncate">
+              <div className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</div>
+              <div className="text-sm sm:text-base font-extrabold font-mono text-slate-900 dark:text-white mt-0.5 truncate">
                 {kpi.value}
               </div>
             </div>
           ))}
         </div>
 
-        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 px-3.5 py-3 text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed">
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/75 dark:bg-indigo-950/35 px-4 py-3.5 text-sm sm:text-base font-medium text-indigo-950 dark:text-indigo-100 leading-relaxed">
           {selectedModule.jury_script}
         </div>
       </div>
@@ -1632,20 +1632,20 @@ export function Architecture25DView({
                 return (
                   <g key={m.id} transform={`translate(${m.x}, ${m.y})`}>
                     <rect
-                      x="-54"
-                      y="-11"
-                      width="108"
-                      height="20"
-                      rx="10"
+                      x="-61"
+                      y="-12"
+                      width="122"
+                      height="22"
+                      rx="11"
                       fill={theme === 'dark' ? 'rgba(136,19,55,0.92)' : 'rgba(255,228,230,0.96)'}
                       stroke={theme === 'dark' ? '#fb7185' : '#e11d48'}
                       strokeWidth="1.2"
                     />
                     <text
                       x="0"
-                      y="2"
+                      y="2.5"
                       textAnchor="middle"
-                      fontSize="10"
+                      fontSize="11"
                       fontWeight="800"
                       fill={theme === 'dark' ? '#ffe4e6' : '#881337'}
                     >
@@ -1659,7 +1659,7 @@ export function Architecture25DView({
                   <circle
                     cx="0"
                     cy="0"
-                    r={m.isSelected ? 11 : 9}
+                    r={m.isSelected ? 12.5 : 10.5}
                     fill={
                       m.isSelected
                         ? '#4f46e5'
@@ -1672,9 +1672,9 @@ export function Architecture25DView({
                   />
                   <text
                     x="0"
-                    y="3.5"
+                    y="4"
                     textAnchor="middle"
-                    fontSize="10"
+                    fontSize="11"
                     fontWeight="800"
                     fill={m.isSelected ? '#ffffff' : theme === 'dark' ? '#e2e8f0' : '#1e293b'}
                   >
@@ -1808,11 +1808,11 @@ export function Architecture25DView({
           {isFullscreen && showFullscreenDetail && selectedModule && (
             <aside
               aria-label="Descripción del bloque seleccionado"
-              className="pointer-events-auto absolute top-16 right-3 bottom-16 w-[395px] max-w-[92vw] rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+              className="pointer-events-auto absolute top-16 right-3 bottom-16 w-[440px] max-w-[92vw] rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
             >
-              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-slate-950/90">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-slate-950/90">
+                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   Inspector del Bloque 2.5D
                 </span>
                 <button
@@ -1830,14 +1830,14 @@ export function Architecture25DView({
 
                 {/* Contexto vivo extra según bloque seleccionado */}
                 {selectedModule.id === 'shield' && latestInjections.length > 0 && (
-                  <div className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 space-y-1.5 text-xs">
+                  <div className="rounded-xl p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 space-y-2 text-xs sm:text-sm">
                     <div className="font-bold text-rose-900 dark:text-rose-100">
                       🚨 Detección Real Bloqueada ({cleanText(latestInjections[0].provider_name)})
                     </div>
                     {(latestInjections[0].findings || []).slice(0, 1).map((f, i) => (
                       <div
                         key={i}
-                        className="font-mono text-[11px] bg-white dark:bg-slate-950 p-2 rounded border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 break-words"
+                        className="font-mono text-xs bg-white dark:bg-slate-950 p-2.5 rounded border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 break-words"
                       >
                         {cleanText(f.snippet || f.reason)}
                       </div>
@@ -1846,7 +1846,7 @@ export function Architecture25DView({
                 )}
 
                 {selectedModule.id === 'agent_loop' && recentWebQueries.length > 0 && (
-                  <div className="rounded-xl p-3 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 space-y-1.5 text-xs">
+                  <div className="rounded-xl p-3.5 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 space-y-1.5 text-xs sm:text-sm">
                     <div className="font-bold text-sky-900 dark:text-sky-100">
                       🌐 Última Consulta Mercado Web
                     </div>
