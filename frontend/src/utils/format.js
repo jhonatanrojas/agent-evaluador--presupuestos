@@ -92,31 +92,83 @@ export const MULTIMODAL_BADGE = {
   },
 };
 
+export const DEMO_ROLES = [
+  {
+    user: 'cargador',
+    pass: 'Cargador2026!',
+    label: 'Analista de Contrataciones',
+    shortLabel: 'Analista',
+    desc: 'Carga TdR y propuestas',
+  },
+  {
+    user: 'evaluador',
+    pass: 'Evaluador2026!',
+    label: 'Evaluador Técnico-Financiero',
+    shortLabel: 'Evaluador',
+    desc: 'Ejecuta auditoría IA, revisa desglose y emite notas',
+  },
+  {
+    user: 'aprobador',
+    pass: 'Aprobador2026!',
+    label: 'Comité de Adjudicación',
+    shortLabel: 'Comité',
+    desc: 'Aprueba dictamen final y cambia estado a Adjudicado/Cerrado',
+  },
+  {
+    user: 'auditor',
+    pass: 'Auditor2026!',
+    label: 'Auditor / Contraloría',
+    shortLabel: 'Auditor',
+    desc: 'Solo lectura estricta + verificador SHA-256 y descargas',
+  },
+];
+
 export const ROLE_META = {
   cargador: {
     badge: 'Analista',
-    fullLabel: 'Analista / Cargador',
-    permissions: 'Carga de TdR, ofertas y registro de proveedores.',
-    cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+    fullLabel: 'Analista de Contrataciones',
+    permissions: 'Carga de TdR, recepción de ofertas y registro de proveedores.',
+    cls: 'bg-sky-50 text-sky-900 border-sky-200 dark:bg-sky-500/15 dark:text-sky-200 dark:border-sky-500/30',
   },
   evaluador: {
     badge: 'Evaluador',
     fullLabel: 'Evaluador Técnico-Financiero',
-    permissions: 'Ejecución IA, notas de revisión y transición a comité.',
-    cls: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30',
+    permissions: 'Ejecución de auditoría IA, desglose TCO, notas y envío a comité.',
+    cls: 'bg-indigo-50 text-indigo-900 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-200 dark:border-indigo-500/30',
   },
   aprobador: {
     badge: 'Comité',
-    fullLabel: 'Comité Aprobador',
-    permissions: 'Adjudicación oficial, cierre y aprobación final.',
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+    fullLabel: 'Comité de Adjudicación',
+    permissions: 'Aprobación de dictamen final, adjudicación oficial y cierre.',
+    cls: 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30',
   },
   auditor: {
     badge: 'Auditor',
-    fullLabel: 'Auditor (Solo Lectura)',
-    permissions: 'Verificación de cadena SHA-256 e informes sin alteración.',
-    cls: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30',
+    fullLabel: 'Auditor / Contraloría (Solo Lectura)',
+    permissions: 'Consulta estricta, verificación SHA-256 y exportación de actas.',
+    cls: 'bg-slate-100 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
   },
+};
+
+export const PROCESS_STAGES = [
+  'En recepción',
+  'En evaluación',
+  'En revisión del comité',
+  'Adjudicado',
+  'Cerrado',
+];
+
+export const PROCESS_STATUS_STYLE = {
+  'En recepción':
+    'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+  'En evaluación':
+    'bg-indigo-50 text-indigo-900 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-200 dark:border-indigo-500/30',
+  'En revisión del comité':
+    'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-500/30',
+  Adjudicado:
+    'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30',
+  Cerrado:
+    'bg-slate-100 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700',
 };
 
 export const DISCARD_CAUSE_META = {
@@ -206,12 +258,14 @@ export function computeAccountingBreakdown(row) {
   const arithmeticAdj = Math.round((declaredItemsSum - declared) * 100) / 100;
   const tco = Number(row?.tco_usd || 0);
   const netDelta = Math.round((tco - declared) * 100) / 100;
+  const totalHiddenNonArith = Math.round((unincludedFreight + additionalRecTax) * 100) / 100;
 
   return {
     declared,
     includedLogistics: Math.round(includedLogistics * 100) / 100,
     unincludedFreight,
     additionalRecTax,
+    totalHiddenNonArith,
     taxes: Math.round(taxes * 100) / 100,
     declaredItemsSum,
     arithmeticAdj,

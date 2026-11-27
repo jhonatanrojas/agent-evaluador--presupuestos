@@ -55,6 +55,27 @@ def test_health_and_security_headers(tmp_path: Path) -> None:
     assert res.headers["X-Frame-Options"] == "DENY"
 
 
+def test_practice_batch_manifest_and_traversal_guard(tmp_path: Path) -> None:
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    app = create_app(vault=vault, db_path=tmp_path / "app.db")
+    client = TestClient(app)
+
+    assert client.get("/api/v1/demo/practice-batch").status_code == 401
+    headers = _auth_headers(client, "evaluador", "Evaluador2026!")
+
+    manifest = client.get("/api/v1/demo/practice-batch", headers=headers)
+    assert manifest.status_code == 200
+    body = manifest.json()
+    assert "available" in body
+    assert isinstance(body["proposals"], list)
+
+    bad = client.get("/api/v1/demo/practice-file/proposal/../../.env", headers=headers)
+    assert bad.status_code in (400, 404)
+
+
 def test_full_evaluation_run_sse_and_reports(tmp_path: Path) -> None:
     vault = VaultService(
         master_key=VaultService.generate_master_key_hex(),

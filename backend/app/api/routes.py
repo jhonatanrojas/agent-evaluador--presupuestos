@@ -779,3 +779,83 @@ async def get_audit_logs(request: Request) -> dict[str, Any]:
         "total": len(entries),
         "entries": entries,
     }
+
+
+@api_router.get("/demo/practice-batch")
+async def get_practice_batch_manifest(request: Request) -> dict[str, Any]:
+    """Retorna el manifiesto del lote oficial de práctica si está disponible en disco."""
+    resolve_request_user(request, require_auth=True)
+    import mimetypes
+    from pathlib import Path
+    from app.services.ingestor import ALLOWED_EXTENSIONS
+
+    root_dir = Path(__file__).resolve().parents[3]
+    tdr_path = root_dir / "proyecto.pdf"
+    propuestas_dir = root_dir / "propuestas"
+
+    proposals_list: list[dict[str, Any]] = []
+    if propuestas_dir.is_dir():
+        for entry in sorted(propuestas_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_file() and entry.suffix.lower() in ALLOWED_EXTENSIONS:
+                mime, _ = mimetypes.guess_type(entry.name)
+                proposals_list.append(
+                    {
+                        "filename": entry.name,
+                        "size_bytes": entry.stat().st_size,
+                        "mime_type": mime or "application/octet-stream",
+                    }
+                )
+
+    return {
+        "available": tdr_path.is_file() or len(proposals_list) > 0,
+        "project_name": "Dotación de Laboratorio de Computación",
+        "location": "La Hoyada, Caracas",
+        "reference_budget_usd": "22000",
+        "tdr": (
+            {
+                "filename": "proyecto.pdf",
+                "size_bytes": tdr_path.stat().st_size,
+                "mime_type": "application/pdf",
+            }
+            if tdr_path.is_file()
+            else None
+        ),
+        "proposals": proposals_list,
+    }
+
+
+@api_router.get("/demo/practice-file/{kind}/{filename}")
+async def download_practice_file(
+    request: Request, kind: Literal["tdr", "proposal"], filename: str
+) -> Response:
+    """Entrega un archivo del lote de práctica al usuario autenticado para precarga en el Wizard."""
+    resolve_request_user(request, require_auth=True)
+    import mimetypes
+    from pathlib import Path
+    from app.security.vault import sanitize_filename
+    from app.services.ingestor import ALLOWED_EXTENSIONS
+
+    safe_name = sanitize_filename(filename)
+    root_dir = Path(__file__).resolve().parents[3]
+
+    if kind == "tdr":
+        if safe_name != "proyecto.pdf":
+            raise HTTPException(status_code=404, detail="TdR de práctica no encontrado.")
+        target = root_dir / "proyecto.pdf"
+    else:
+        ext = Path(safe_name).suffix.lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="Extensión no permitida.")
+        propuestas_dir = (root_dir / "propuestas").resolve()
+        target = (propuestas_dir / safe_name).resolve()
+        if target.parent != propuestas_dir:
+            raise HTTPException(status_code=400, detail="Ruta inválida.")
+
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Archivo de práctica no disponible.")
+
+    mime, _ = mimetypes.guess_type(safe_name)
+    return Response(
+        content=target.read_bytes(),
+        media_type=mime or "application/octet-stream",
+    )

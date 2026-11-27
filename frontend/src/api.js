@@ -94,6 +94,34 @@ export async function updateProjectStatus(projectId, payload) {
   return body;
 }
 
+export async function createProjectFormData(formData) {
+  const res = await fetch(`${API_BASE}/projects`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders(),
+    body: formData,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo crear el proceso');
+  return body;
+}
+
+export async function uploadProjectProposals(projectId, files) {
+  const formData = new FormData();
+  for (const f of files) {
+    formData.append('files', f);
+  }
+  const res = await fetch(`${API_BASE}/projects/${projectId}/proposals`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders(),
+    body: formData,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudieron cargar las propuestas');
+  return body;
+}
+
 export async function runEvaluationFormData(formData) {
   const res = await fetch(`${API_BASE}/evaluations/run`, {
     method: 'POST',
@@ -266,4 +294,55 @@ export function getCsvDownloadUrl(evaluationId) {
 
 export function getSalidaJsonDownloadUrl(evaluationId) {
   return `${API_BASE}/reports/${evaluationId}/salida.json`;
+}
+
+export async function downloadReportFile(url, fallbackFilename = 'documento') {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'No se pudo descargar el archivo');
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+  return filename;
+}
+
+export async function fetchPracticeBatchMeta() {
+  const res = await fetch(`${API_BASE}/demo/practice-batch`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo consultar el lote de práctica');
+  return body;
+}
+
+export async function fetchPracticeFileAsFile(kind, filename, mimeType) {
+  const res = await fetch(
+    `${API_BASE}/demo/practice-file/${encodeURIComponent(kind)}/${encodeURIComponent(filename)}`,
+    {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `No se pudo cargar ${filename}`);
+  }
+  const blob = await res.blob();
+  return new File([blob], filename, { type: mimeType || blob.type || 'application/octet-stream' });
 }
