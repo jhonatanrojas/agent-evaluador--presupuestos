@@ -11,10 +11,13 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  Info,
   Layers,
   Lock,
   LogIn,
+  Maximize2,
   Mic,
+  Minimize2,
   Moon,
   Pause,
   Play,
@@ -24,6 +27,7 @@ import {
   ShieldAlert,
   Sparkles,
   Sun,
+  X,
   Zap,
 } from 'lucide-react';
 import { fetchArchitectureLive } from '../api';
@@ -534,7 +538,7 @@ function iso(gx, gy, gz, ox, oy, scale) {
 }
 
 // Calcula escala y origen exactos para centrar toda la escena dentro del canvas
-function computeSceneTransform(width, height) {
+function computeSceneTransform(width, height, rightReservedPx = 0) {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -559,16 +563,18 @@ function computeSceneTransform(width, height) {
 
   const spanX = Math.max(1, maxX - minX);
   const spanY = Math.max(1, maxY - minY);
-  const padX = Math.max(24, width * 0.05);
-  const topPad = 56;
+  const usableW = Math.max(260, width - rightReservedPx);
+  const padX = Math.max(24, usableW * 0.05);
+  const topPad = rightReservedPx > 0 ? 72 : 56;
   const botPad = 88;
-  const availW = Math.max(160, width - padX * 2);
+  const availW = Math.max(160, usableW - padX * 2);
   const availH = Math.max(160, height - topPad - botPad);
 
-  const scale = Math.max(22, Math.min(availW / spanX, availH / spanY, 54));
+  const maxScale = rightReservedPx > 0 ? 64 : 54;
+  const scale = Math.max(22, Math.min(availW / spanX, availH / spanY, maxScale));
   const sceneCenterX = ((minX + maxX) / 2) * scale;
   const sceneCenterY = ((minY + maxY) / 2) * scale;
-  const ox = width / 2 - sceneCenterX;
+  const ox = usableW / 2 - sceneCenterX;
   const oy = topPad + availH / 2 - sceneCenterY;
 
   return { ox, oy, scale };
@@ -712,7 +718,10 @@ export function Architecture25DView({
   const [replayEpoch, setReplayEpoch] = useState(0);
   const [hudMarkers, setHudMarkers] = useState([]);
   const [packetStats, setPacketStats] = useState({ active: 0, validDone: 0, quarantined: 0 });
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFullscreenDetail, setShowFullscreenDetail] = useState(true);
 
+  const fullscreenWrapperRef = useRef(null);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const hitPolysRef = useRef([]);
@@ -787,6 +796,8 @@ export function Architecture25DView({
     packets: [],
     timeSec: 0,
     replayTimer: 0,
+    isFullscreen: false,
+    showFullscreenDetail: true,
   });
 
   useEffect(() => {
@@ -796,7 +807,18 @@ export function Architecture25DView({
     stateRef.current.viewMode = viewMode;
     stateRef.current.paused = paused;
     stateRef.current.theme = theme;
-  }, [effectiveTelemetry, selectedModuleId, hoveredId, viewMode, paused, theme]);
+    stateRef.current.isFullscreen = isFullscreen;
+    stateRef.current.showFullscreenDetail = showFullscreenDetail;
+  }, [
+    effectiveTelemetry,
+    selectedModuleId,
+    hoveredId,
+    viewMode,
+    paused,
+    theme,
+    isFullscreen,
+    showFullscreenDetail,
+  ]);
 
   const initPackets = useCallback((mode, data) => {
     const baseProps =
@@ -838,6 +860,40 @@ export function Architecture25DView({
     else setReplayEpoch((v) => v + 1);
   };
 
+  const toggleFullscreen = useCallback(async () => {
+    const el = fullscreenWrapperRef.current;
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      setShowFullscreenDetail(true);
+      try {
+        if (el?.requestFullscreen && !document.fullscreenElement) {
+          await el.requestFullscreen();
+        }
+      } catch {
+        // Respaldo CSS fixed inset-0 si el navegador restringe Fullscreen API
+      }
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignorar
+      }
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
   useEffect(() => {
     const orderedIds = BLOCK_DEFS.filter((b) => !b.isQuarantine).map((b) => b.id);
     const onKeyDown = (e) => {
@@ -849,20 +905,27 @@ export function Architecture25DView({
           const idx = orderedIds.indexOf(cur);
           return orderedIds[(idx + 1) % orderedIds.length];
         });
+        setShowFullscreenDetail(true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setSelectedModuleId((cur) => {
           const idx = orderedIds.indexOf(cur);
           return orderedIds[(idx - 1 + orderedIds.length) % orderedIds.length];
         });
+        setShowFullscreenDetail(true);
       } else if (e.code === 'Space') {
         e.preventDefault();
         setPaused((p) => !p);
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isFullscreen, toggleFullscreen]);
 
   // Motor Canvas 2D Isométrico 60 FPS — montado desde el primer frame
   useEffect(() => {
@@ -960,7 +1023,9 @@ export function Architecture25DView({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      const { ox, oy, scale } = computeSceneTransform(width, height);
+      const rightReservedPx =
+        st.isFullscreen && st.showFullscreenDetail && width >= 1024 ? 420 : 0;
+      const { ox, oy, scale } = computeSceneTransform(width, height, rightReservedPx);
 
       // Grilla isométrica de suelo
       ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(71, 85, 105, 0.11)';
@@ -1281,6 +1346,7 @@ export function Architecture25DView({
     const hit = pickBlockAtEvent(e);
     if (!hit) return;
     setSelectedModuleId(hit === 'quarantine' ? 'shield' : hit);
+    setShowFullscreenDetail(true);
   };
 
   const modules = useMemo(() => effectiveTelemetry?.modules || [], [effectiveTelemetry]);
@@ -1300,6 +1366,86 @@ export function Architecture25DView({
     const idx = modules.findIndex((m) => m.id === selectedModuleId);
     const next = (idx + delta + modules.length) % modules.length;
     setSelectedModuleId(modules[next].id);
+    setShowFullscreenDetail(true);
+  };
+
+  const renderModuleDetailBody = (compact = false) => {
+    if (!selectedModule) return null;
+    return (
+      <div className={compact ? 'space-y-3.5' : 'space-y-4'}>
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              Módulo {selectedModule.step} de {modules.length}
+            </span>
+            <h2 className={`${compact ? 'text-base' : 'text-lg'} font-extrabold text-slate-900 dark:text-white`}>
+              {selectedModule.title}
+            </h2>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+            {selectedModule.badge}
+          </span>
+        </div>
+
+        <p className={`${compact ? 'text-xs sm:text-sm' : 'text-sm'} text-slate-700 dark:text-slate-300 leading-relaxed`}>
+          {selectedModule.tech_summary}
+        </p>
+
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+            <FileCode2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            Archivos Fuente Reales en el Repositorio
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(selectedModule.files || []).map((f) => (
+              <span
+                key={f.path}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+              >
+                <span>{f.path}</span>
+                {f.loc > 0 && (
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">({f.loc} LOC)</span>
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(selectedModule.live_kpis || []).map((kpi) => (
+            <div
+              key={kpi.label}
+              className="rounded-xl p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+            >
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">{kpi.label}</div>
+              <div className="text-xs sm:text-sm font-extrabold font-mono text-slate-900 dark:text-white mt-0.5 truncate">
+                {kpi.value}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setJuryOpen((v) => !v)}
+            aria-expanded={juryOpen}
+            className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-bold text-indigo-900 dark:text-indigo-200"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Mic className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              🎙️ Guion para el Jurado
+            </span>
+            {juryOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+          {juryOpen && (
+            <div className="px-3.5 pb-3 text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed border-t border-indigo-200/70 dark:border-indigo-500/20 pt-2">
+              “{selectedModule.jury_script}”
+            </div>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -1467,160 +1613,322 @@ export function Architecture25DView({
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title="Ampliar en Pantalla Completa (F)"
+            className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Pantalla Completa</span>
+          </button>
         </div>
       </div>
 
-      {/* Escena Canvas 2.5D + SVG HUD Overlay (siempre montada desde el primer render) */}
+      {/* Escena Canvas 2.5D + SVG HUD Overlay (ampliable a pantalla completa) */}
       <div
-        ref={containerRef}
-        className="relative w-full h-[450px] sm:h-[490px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-lg select-none"
+        ref={fullscreenWrapperRef}
+        className={
+          isFullscreen
+            ? 'fixed inset-0 z-50 w-screen h-screen bg-slate-50 dark:bg-slate-950 select-none overflow-hidden'
+            : 'relative w-full h-[450px] sm:h-[490px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-lg select-none'
+        }
       >
-        <canvas
-          ref={canvasRef}
-          onMouseMove={handleCanvasMove}
-          onMouseLeave={() => setHoveredId(null)}
-          onClick={handleCanvasClick}
-          style={{ cursor: hoveredId ? 'pointer' : 'default' }}
-          className="block w-full h-full"
-        />
+        <div ref={containerRef} className="relative w-full h-full">
+          <canvas
+            ref={canvasRef}
+            onMouseMove={handleCanvasMove}
+            onMouseLeave={() => setHoveredId(null)}
+            onClick={handleCanvasClick}
+            style={{ cursor: hoveredId ? 'pointer' : 'default' }}
+            className="block w-full h-full"
+          />
 
-        {/* SVG HUD Overlay */}
-        <svg className="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true">
-          {hudMarkers.map((m) => {
-            if (m.isQuarantine) {
+          {/* SVG HUD Overlay */}
+          <svg className="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true">
+            {hudMarkers.map((m) => {
+              if (m.isQuarantine) {
+                return (
+                  <g key={m.id} transform={`translate(${m.x}, ${m.y})`}>
+                    <rect
+                      x="-54"
+                      y="-11"
+                      width="108"
+                      height="20"
+                      rx="10"
+                      fill={theme === 'dark' ? 'rgba(136,19,55,0.92)' : 'rgba(255,228,230,0.96)'}
+                      stroke={theme === 'dark' ? '#fb7185' : '#e11d48'}
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="0"
+                      y="2"
+                      textAnchor="middle"
+                      fontSize="10"
+                      fontWeight="800"
+                      fill={theme === 'dark' ? '#ffe4e6' : '#881337'}
+                    >
+                      {`Descartadas: ${packetStats.quarantined}`}
+                    </text>
+                  </g>
+                );
+              }
               return (
                 <g key={m.id} transform={`translate(${m.x}, ${m.y})`}>
-                  <rect
-                    x="-54"
-                    y="-11"
-                    width="108"
-                    height="20"
-                    rx="10"
-                    fill={theme === 'dark' ? 'rgba(136,19,55,0.92)' : 'rgba(255,228,230,0.96)'}
-                    stroke={theme === 'dark' ? '#fb7185' : '#e11d48'}
-                    strokeWidth="1.2"
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r={m.isSelected ? 11 : 9}
+                    fill={
+                      m.isSelected
+                        ? '#4f46e5'
+                        : theme === 'dark'
+                        ? 'rgba(15,23,42,0.92)'
+                        : 'rgba(255,255,255,0.96)'
+                    }
+                    stroke={theme === 'dark' ? '#818cf8' : '#4f46e5'}
+                    strokeWidth={m.isSelected ? 2 : 1.3}
                   />
                   <text
                     x="0"
-                    y="2"
+                    y="3.5"
                     textAnchor="middle"
                     fontSize="10"
                     fontWeight="800"
-                    fill={theme === 'dark' ? '#ffe4e6' : '#881337'}
+                    fill={m.isSelected ? '#ffffff' : theme === 'dark' ? '#e2e8f0' : '#1e293b'}
                   >
-                    {`Descartadas: ${packetStats.quarantined}`}
+                    {m.step}
                   </text>
                 </g>
               );
-            }
-            return (
-              <g key={m.id} transform={`translate(${m.x}, ${m.y})`}>
-                <circle
-                  cx="0"
-                  cy="0"
-                  r={m.isSelected ? 11 : 9}
-                  fill={
-                    m.isSelected
-                      ? '#4f46e5'
-                      : theme === 'dark'
-                      ? 'rgba(15,23,42,0.92)'
-                      : 'rgba(255,255,255,0.96)'
-                  }
-                  stroke={theme === 'dark' ? '#818cf8' : '#4f46e5'}
-                  strokeWidth={m.isSelected ? 2 : 1.3}
-                />
-                <text
-                  x="0"
-                  y="3.5"
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="800"
-                  fill={m.isSelected ? '#ffffff' : theme === 'dark' ? '#e2e8f0' : '#1e293b'}
-                >
-                  {m.step}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+            })}
+          </svg>
 
-        {/* HUD Superior Izquierdo */}
-        <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
-          <div className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs shadow-sm flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="font-bold text-slate-900 dark:text-white">
-              {runtime.llm_provider || 'OpenRouter'}
-            </span>
-            <span className="text-slate-500 dark:text-slate-400 font-mono hidden sm:inline">
-              · {runtime.models?.reasoning || 'deepseek-v4.1-flash'}
-            </span>
-          </div>
+          {/* HUD Superior Izquierdo */}
+          <div className="pointer-events-auto absolute top-3 left-3 flex flex-wrap items-center gap-2">
+            <div className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs shadow-sm flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold text-slate-900 dark:text-white">
+                {runtime.llm_provider || 'OpenRouter'}
+              </span>
+              <span className="text-slate-500 dark:text-slate-400 font-mono hidden sm:inline">
+                · {runtime.models?.reasoning || 'deepseek-v4.1-flash'}
+              </span>
+            </div>
 
-          <div className="px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300 shadow-sm">
-            {fps} FPS
-          </div>
-        </div>
+            <div className="px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300 shadow-sm">
+              {fps} FPS
+            </div>
 
-        {/* HUD Superior Derecho */}
-        <div className="pointer-events-none absolute top-3 right-3 hidden md:flex items-center gap-2">
-          <div className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs shadow-sm flex items-center gap-3 tabular-nums">
-            <span className="text-slate-700 dark:text-slate-300">
-              Propuestas: <strong className="text-slate-900 dark:text-white">{metrics.total_proposals ?? 10}</strong>
-            </span>
-            <span className="text-emerald-700 dark:text-emerald-300">
-              Válidas: <strong>{metrics.valid_count ?? 5}</strong>
-            </span>
-            <span className="text-rose-700 dark:text-rose-300">
-              Inyecciones bloqueadas: <strong>{metrics.injections_blocked ?? 1}</strong>
-            </span>
-            <span className="text-sky-700 dark:text-sky-300">
-              Web: <strong>{runtime.web_search?.mode || 'web_live'}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* HUD Inferior: Selector Rápido de Etapas + Estado del Lote */}
-        <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
-          <div className="flex flex-wrap items-center gap-1 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-sm">
-            <button
-              type="button"
-              onClick={() => stepModule(-1)}
-              aria-label="Módulo anterior"
-              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            {modules.map((m) => {
-              const active = m.id === selectedModuleId;
-              return (
+            {isFullscreen && (
+              <div className="hidden lg:flex items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-sm">
                 <button
-                  key={m.id}
                   type="button"
-                  onClick={() => setSelectedModuleId(m.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-                    active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  onClick={() => handleModeSelect('replay')}
+                  className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                    viewMode === 'replay'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {m.step}. {m.short_label}
+                  ⚡ Lote Real
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={() => handleModeSelect('shield')}
+                  className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                    viewMode === 'shield'
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  🚨 Anti-Injection
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeSelect('tool_loop')}
+                  className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                    viewMode === 'tool_loop'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  🌐 Tool Loop
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* HUD Superior Derecho */}
+          <div className="pointer-events-auto absolute top-3 right-3 flex items-center gap-2">
+            {!isFullscreen && (
+              <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs shadow-sm tabular-nums">
+                <span className="text-slate-700 dark:text-slate-300">
+                  Propuestas: <strong className="text-slate-900 dark:text-white">{metrics.total_proposals ?? 10}</strong>
+                </span>
+                <span className="text-emerald-700 dark:text-emerald-300">
+                  Válidas: <strong>{metrics.valid_count ?? 5}</strong>
+                </span>
+                <span className="text-rose-700 dark:text-rose-300">
+                  Inyecciones: <strong>{metrics.injections_blocked ?? 1}</strong>
+                </span>
+                <span className="text-sky-700 dark:text-sky-300">
+                  Web: <strong>{runtime.web_search?.mode || 'web_live'}</strong>
+                </span>
+              </div>
+            )}
+
+            {isFullscreen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPaused((p) => !p)}
+                  className="h-9 px-2.5 rounded-xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1 shadow-sm"
+                >
+                  {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{paused ? 'Reanudar' : 'Pausar'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFullscreenDetail((v) => !v)}
+                  className={`h-9 px-3 rounded-xl backdrop-blur-md border text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition ${
+                    showFullscreenDetail
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white/92 dark:bg-slate-900/92 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>{showFullscreenDetail ? 'Ocultar Ficha' : 'Ver Ficha'}</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
-              onClick={() => stepModule(1)}
-              aria-label="Módulo siguiente"
-              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Salir de Pantalla Completa (Esc)' : 'Pantalla Completa (F)'}
+              className="h-9 px-3 rounded-xl bg-white/92 dark:bg-slate-900/92 hover:bg-white dark:hover:bg-slate-800 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white inline-flex items-center gap-1.5 shadow-sm transition"
             >
-              <ChevronRight className="w-4 h-4" />
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Salir (Esc)</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ampliar</span>
+                </>
+              )}
             </button>
           </div>
 
-          <div className="px-3 py-1.5 rounded-xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-200 shadow-sm">
-            En flujo: <strong>{packetStats.active}</strong> · Válidas:{' '}
-            <strong className="text-emerald-700 dark:text-emerald-300">{packetStats.validDone}</strong> · Cuarentena:{' '}
-            <strong className="text-rose-700 dark:text-rose-300">{packetStats.quarantined}</strong>
+          {/* Ficha Flotante de Descripción al dar Clic en un Bloque en Pantalla Completa */}
+          {isFullscreen && showFullscreenDetail && selectedModule && (
+            <aside
+              aria-label="Descripción del bloque seleccionado"
+              className="pointer-events-auto absolute top-16 right-3 bottom-16 w-[395px] max-w-[92vw] rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+            >
+              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/90 dark:bg-slate-950/90">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  Inspector del Bloque 2.5D
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFullscreenDetail(false)}
+                  aria-label="Ocultar ficha descriptiva"
+                  className="p-1 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {renderModuleDetailBody(true)}
+
+                {/* Contexto vivo extra según bloque seleccionado */}
+                {selectedModule.id === 'shield' && latestInjections.length > 0 && (
+                  <div className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 space-y-1.5 text-xs">
+                    <div className="font-bold text-rose-900 dark:text-rose-100">
+                      🚨 Detección Real Bloqueada ({cleanText(latestInjections[0].provider_name)})
+                    </div>
+                    {(latestInjections[0].findings || []).slice(0, 1).map((f, i) => (
+                      <div
+                        key={i}
+                        className="font-mono text-[11px] bg-white dark:bg-slate-950 p-2 rounded border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 break-words"
+                      >
+                        {cleanText(f.snippet || f.reason)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {selectedModule.id === 'agent_loop' && recentWebQueries.length > 0 && (
+                  <div className="rounded-xl p-3 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 space-y-1.5 text-xs">
+                    <div className="font-bold text-sky-900 dark:text-sky-100">
+                      🌐 Última Consulta Mercado Web
+                    </div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {cleanText(recentWebQueries[0].component_label)}
+                    </div>
+                    <div className="font-mono text-slate-700 dark:text-slate-300">
+                      Ref: {recentWebQueries[0].market_reference_usd != null ? formatUsd(recentWebQueries[0].market_reference_usd) : 'N/D'} ·{' '}
+                      Modo: {recentWebQueries[0].source_mode}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* HUD Inferior: Selector Rápido de Etapas + Estado del Lote */}
+          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
+            <div className="flex flex-wrap items-center gap-1 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() => stepModule(-1)}
+                aria-label="Módulo anterior"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              {modules.map((m) => {
+                const active = m.id === selectedModuleId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedModuleId(m.id);
+                      setShowFullscreenDetail(true);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                      active
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {m.step}. {m.short_label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => stepModule(1)}
+                aria-label="Módulo siguiente"
+                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-200 shadow-sm">
+              En flujo: <strong>{packetStats.active}</strong> · Válidas:{' '}
+              <strong className="text-emerald-700 dark:text-emerald-300">{packetStats.validDone}</strong> · Cuarentena:{' '}
+              <strong className="text-rose-700 dark:text-rose-300">{packetStats.quarantined}</strong>
+            </div>
           </div>
         </div>
       </div>
@@ -1628,83 +1936,7 @@ export function Architecture25DView({
       {/* Panel Inspector Inferior */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
-          {selectedModule ? (
-            <>
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                    Módulo {selectedModule.step} de {modules.length}
-                  </span>
-                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                    {selectedModule.title}
-                  </h2>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
-                  {selectedModule.badge}
-                </span>
-              </div>
-
-              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                {selectedModule.tech_summary}
-              </p>
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <FileCode2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  Archivos Fuente Reales en el Repositorio
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {(selectedModule.files || []).map((f) => (
-                    <span
-                      key={f.path}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-200"
-                    >
-                      <span>{f.path}</span>
-                      {f.loc > 0 && (
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          ({f.loc} LOC)
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {(selectedModule.live_kpis || []).map((kpi) => (
-                  <div
-                    key={kpi.label}
-                    className="rounded-xl p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                  >
-                    <div className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</div>
-                    <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-white mt-0.5 truncate">
-                      {kpi.value}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setJuryOpen((v) => !v)}
-                  aria-expanded={juryOpen}
-                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-bold text-indigo-900 dark:text-indigo-200"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Mic className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    🎙️ Guion para el Jurado
-                  </span>
-                  {juryOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                </button>
-                {juryOpen && (
-                  <div className="px-4 pb-3.5 text-xs sm:text-sm text-indigo-950 dark:text-indigo-100 leading-relaxed border-t border-indigo-200/70 dark:border-indigo-500/20 pt-2.5">
-                    “{selectedModule.jury_script}”
-                  </div>
-                )}
-              </div>
-            </>
-          ) : null}
+          {renderModuleDetailBody(false)}
         </section>
 
         <section className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
