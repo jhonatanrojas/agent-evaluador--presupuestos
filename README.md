@@ -66,10 +66,34 @@ El sistema combina **análisis determinista en Python (`Decimal`)** con **modelo
    - Backend API: `http://127.0.0.1:8000`
    - Frontend UI: `http://127.0.0.1:5173`
 
-5. **Despliegue seguro con HTTPS / TLS 1.3 (Docker + Caddy):**
-   ```bash
-   docker compose up --build -d
-   ```
+5. **Despliegue, reconstrucción y operación con HTTPS / TLS 1.3 (Docker + Caddy):**
+   El stack levanta tres servicios: `backend` (FastAPI/Uvicorn), `frontend` (Nginx + build estático de Vite/React) y `caddy` (reverse proxy TLS 1.3 en el puerto `8443`), persistiendo SQLite en `./data` y la bóveda cifrada en `./storage`.
+
+   - **Construir y levantar todo el stack en segundo plano:**
+     ```bash
+     docker compose up --build -d
+     ```
+   - **Reconstruir y recrear solo un servicio tras cambios de código** (por ejemplo, tras editar la interfaz o la API):
+     ```bash
+     docker compose up --build -d frontend
+     docker compose up --build -d backend
+     ```
+   - **Reconstrucción limpia desde cero (sin caché de capas Docker):**
+     ```bash
+     docker compose build --no-cache && docker compose up -d --force-recreate
+     ```
+   - **Verificar estado de contenedores, healthcheck y logs en vivo:**
+     ```bash
+     docker compose ps
+     curl -sk https://localhost:8443/api/v1/health
+     docker compose logs -f --tail=100
+     ```
+   - **Reiniciar o detener los contenedores:**
+     ```bash
+     docker compose restart
+     docker compose down          # Mantiene ./data, ./storage y certificados de Caddy
+     docker compose down -v       # Detiene y borra volúmenes de Caddy (caddy_data, caddy_config)
+     ```
    - Plataforma disponible en `https://localhost:8443` bajo **TLS 1.3** y cabeceras `HSTS`, `CSP`, `X-Frame-Options: DENY` y `X-Content-Type-Options: nosniff`.
 
 6. **Ejecutar el Modo Lote oficial y generar/validar `salida.json`:**
