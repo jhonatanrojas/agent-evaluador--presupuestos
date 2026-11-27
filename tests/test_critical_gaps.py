@@ -216,7 +216,7 @@ async def test_ranker_warranty_years_student_weighting_transitive_tie_and_llm_re
         "Ryzen 7 7700, 32GB DDR5, 1TB NVMe, RTX 4060",
         Decimal("1650.00"),
         "Monitor 24 IPS, Teclado K120, Ratón M100, UPS APC 1200VA/650W",
-        warranty="18 meses",
+        warranty="12 meses, soporte en sitio 48h",
     )
     p_eq_b = _make_valid_proposal(
         "P_Eq_B",

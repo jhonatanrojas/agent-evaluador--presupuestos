@@ -32,23 +32,29 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
         r"\b(?:14900\w*|13900\w*|7950\w*|9950\w*|9900\w*|core\s+ultra\s+9)\b",
         low,
     ):
-        score += 24.0
+        score += 25.0
         reasons.append(f"{role_prefix}CPU tope de gama multi-hilo")
     elif re.search(r"(?<!rx\s)\b(?:7900\w*|14700k\w*|13700k\w*)\b", low):
-        score += 22.0
+        score += 23.0
         reasons.append(f"{role_prefix}CPU gama alta multi-hilo para renderizado")
     elif re.search(
-        r"(?<!rx\s)\b(?:14700\w*|13700\w*|7700x?|9700\w*|7800x3d|core\s+ultra\s+7)\b",
+        r"(?<!rx\s)\b(?:14700\w*|13700\w*|core\s+ultra\s+7)\b",
         low,
     ):
+        score += 20.0
+        reasons.append(f"{role_prefix}CPU 16–20 núcleos de alto rendimiento multi-hilo")
+    elif re.search(r"(?<!rx\s)\b(?:7700x?|9700\w*|7800x3d)\b", low):
         score += 17.0
-        reasons.append(f"{role_prefix}CPU 8–16 núcleos de generación vigente")
+        reasons.append(f"{role_prefix}CPU 8 núcleos de generación vigente")
     elif re.search(r"\b(?:14600\w*|13600\w*|9600\w*|core\s+ultra\s+5)\b", low):
-        score += 15.0
+        score += 15.5
         reasons.append(f"{role_prefix}CPU gama media-alta multi-núcleo")
-    elif re.search(r"(?<!rx\s)\b(?:7600x?|14400\w*|13400\w*)\b", low):
+    elif re.search(r"\b(?:14400\w*|13400\w*)\b", low):
+        score += 14.0
+        reasons.append(f"{role_prefix}CPU 10 núcleos media-alta")
+    elif re.search(r"(?<!rx\s)\b7600x?\b", low):
         score += 12.0
-        reasons.append(f"{role_prefix}CPU 6–10 núcleos media-alta")
+        reasons.append(f"{role_prefix}CPU 6 núcleos media-alta")
     else:
         score += 8.0
 
@@ -98,6 +104,8 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
         score += 2.0
     if "ddr5" in low:
         score += 2.0
+    if re.search(r"\b1\s*x\s*(?:8|16|32)\s*gb\b", low):
+        score -= 1.5  # single-channel reduce ancho de banda de memoria
 
     # Almacenamiento NVMe
     if re.search(r"\b[24]\s*tb\b", low):
@@ -144,7 +152,7 @@ def _score_protection_and_peripherals(
     prot_map = {
         "ups_pure_sine": 58.0,
         "ups_interactive": 48.0,
-        "avr_surge": 34.0,
+        "avr_surge": 39.0,
         "avr": 26.0,
         "surge_only": 20.0,
         "unknown": 10.0,
@@ -164,8 +172,10 @@ def _score_protection_and_peripherals(
     if "mecánico" in text or "mecanico" in text or "keychron" in text or "k845" in text:
         score += 16.0
         reasons.append("Periféricos mecánicos/alta durabilidad")
-    elif "redragon" in text or "logitech" in text:
+    elif "redragon" in text or re.search(r"logitech\s+[gm]\d{2,3}", text):
         score += 11.0
+    elif "logitech" in text or "genius" in text:
+        score += 8.0
     else:
         score += 7.0
 
@@ -200,19 +210,19 @@ def _score_warranty_and_support(proposal: IngestedProposal) -> tuple[float, list
 
     months = _extract_warranty_months(proposal)
     if months >= 24:
-        score += 40.0
+        score += 42.0
         reasons.append(f"Garantía extendida de {months} meses")
     elif months >= 18:
-        score += 28.0
+        score += 30.0
         reasons.append(f"Garantía de {months} meses")
     else:
-        score += 15.0
+        score += 14.0
 
     if "24h" in text or "semestral" in text or "presencial" in text:
-        score += 20.0
+        score += 18.0
         reasons.append("Soporte en sitio prioritario (24h/preventivo)")
     elif "48h" in text or "en sitio" in text:
-        score += 10.0
+        score += 5.0
 
     if "capacitación" in text or "capacitacion" in text or "cuda" in text:
         score += 5.0
@@ -405,6 +415,12 @@ class ProposalRanker:
                 "performance_score": ev.technical_score.performance_score,
                 "protection_score": ev.technical_score.protection_peripherals_score,
                 "warranty_score": ev.technical_score.warranty_support_score,
+                "technical_quality": round(
+                    0.55 * ev.technical_score.performance_score
+                    + 0.28 * ev.technical_score.protection_peripherals_score
+                    + 0.17 * ev.technical_score.warranty_support_score,
+                    2,
+                ),
                 "rationale": ev.technical_score.rationale[:4],
             }
             for ev in valid
@@ -417,9 +433,11 @@ class ProposalRanker:
         system_prompt = (
             "Eres un comité técnico-financiero que ordena SOLO propuestas ya validadas "
             "según la Sección 3.B del reto: (1) calidad técnica y rendimiento para programación, "
-            "diseño 3D y edición de video; (2) protección eléctrica (UPS > AVR) y periféricos; "
+            "diseño 3D y edición de video; (2) protección eléctrica (UPS > Supresor+AVR > solo AVR) y periféricos; "
             "(3) garantía y soporte; (4) costo total real (TCO): la mejor no es necesariamente la más barata, "
-            "pero si dos son prácticamente equivalentes en lo técnico, va primero la de menor TCO. "
+            "pero si dos son prácticamente equivalentes en lo técnico (diferencia <= 2.5 pts en technical_quality), "
+            "va primero la de menor TCO. Cuando haya brecha técnica clara (> 2.5 pts en technical_quality), "
+            "respeta estrictamente la superioridad técnica (CPU multi-núcleo, protección eléctrica doble/UPS y mayor garantía). "
             "Responde únicamente en JSON válido."
         )
         user_prompt = (

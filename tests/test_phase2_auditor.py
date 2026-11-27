@@ -361,9 +361,14 @@ async def test_full_10_proposals_filtering_and_ranking(tmp_path: Path) -> None:
     # Válidas estrictamente en los primeros 5 puestos
     assert [r.status for r in ranked[:5]] == ["valid"] * 5
     assert [r.status for r in ranked[5:]] == ["discarded"] * 5
-    # Top 2 técnico indiscutible: Krypton #1 y Grupo Digital Miranda #2
-    assert valid_ids[0] == "Propuesta_602_Krypton_Ingenieria_CA"
-    assert valid_ids[1] == "Propuesta_923_Grupo_Digital_Miranda_CA"
+    # Orden técnico completo esperado (Sección 3.B): 602 > 923 > 841 > 832 > 638
+    assert valid_ids == [
+        "Propuesta_602_Krypton_Ingenieria_CA",
+        "Propuesta_923_Grupo_Digital_Miranda_CA",
+        "Propuesta_841_Avila_Hardware__Redes_CA",
+        "Propuesta_832_Sistemas_del_Valle_CA",
+        "Propuesta_638_TecnoAndes_Soluciones_CA",
+    ]
 
 
 def test_scope_tolerates_ocr_mouse_variants_but_rejects_missing_peripherals() -> None:
