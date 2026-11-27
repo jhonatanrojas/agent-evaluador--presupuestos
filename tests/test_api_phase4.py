@@ -231,3 +231,34 @@ def test_projects_crud_and_upload_validation(tmp_path: Path) -> None:
         files=[("files", ("malware.exe", b"MZ...", "application/octet-stream"))],
     )
     assert bad_upload.status_code == 400
+
+
+def test_architecture_live_telemetry_endpoint(tmp_path: Path) -> None:
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    app = create_app(vault=vault, db_path=tmp_path / "app.db")
+    client = TestClient(app)
+
+    assert client.get("/api/v1/system/architecture-live").status_code == 401
+    headers = _auth_headers(client, "evaluador", "Evaluador2026!")
+
+    res = client.get("/api/v1/system/architecture-live", headers=headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["runtime"]["encryption_at_rest"] == "AES-256-GCM"
+    assert body["runtime"]["transport_security"] == "TLS 1.3"
+    assert body["metrics"]["audit_chain_valid"] is True
+    assert len(body["modules"]) == 6
+    assert [m["id"] for m in body["modules"]] == [
+        "ingest",
+        "vault",
+        "shield",
+        "agent_loop",
+        "tco_ranker",
+        "output_committee",
+    ]
+    for mod in body["modules"]:
+        assert mod["files"], f"Módulo {mod['id']} sin archivos fuente"
+        assert all(f["loc"] > 0 for f in mod["files"])

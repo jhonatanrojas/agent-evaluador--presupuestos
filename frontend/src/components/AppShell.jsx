@@ -17,6 +17,7 @@ import {
   Check,
   AlertTriangle,
   Settings,
+  Layers,
 } from 'lucide-react';
 import { DEMO_ROLES, ROLE_META, cleanText } from '../utils/format';
 import { BrandLogo } from './BrandLogo';
@@ -114,6 +115,14 @@ export function AppShell({
       id: 'verify',
       label: 'Verificar Acta QR',
       icon: FileCheck2,
+    },
+    {
+      id: 'architecture',
+      label: '🏗️ Arquitectura 2.5D',
+      icon: Layers,
+      badge: 'LIVE',
+      badgeCls:
+        'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-200 dark:border-indigo-500/30',
     },
     {
       id: 'settings',

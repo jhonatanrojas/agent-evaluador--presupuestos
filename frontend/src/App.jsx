@@ -24,6 +24,7 @@ import { ProvidersPanel } from './components/ProvidersPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
 import { VerifyDocumentPanel } from './components/VerifyDocumentPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { Architecture25DView } from './components/Architecture25DView';
 import { ToastContainer } from './components/ToastContainer';
 import { PresentationPill } from './components/PresentationPill';
 import { cleanText } from './utils/format';
@@ -34,6 +35,7 @@ const SECTION_TO_PATH = {
   providers: '/proveedores',
   audit: '/seguridad',
   verify: '/verificar',
+  architecture: '/arquitectura-25d',
   settings: '/configuracion',
 };
 
@@ -44,6 +46,7 @@ const PATH_TO_SECTION = {
   '/proveedores': 'providers',
   '/seguridad': 'audit',
   '/verificar': 'verify',
+  '/arquitectura-25d': 'architecture',
   '/configuracion': 'settings',
 };
 
@@ -494,6 +497,10 @@ export default function App() {
       navigateSection('audit');
       return;
     }
+    if (stepId === 'arquitectura') {
+      navigateSection('architecture');
+      return;
+    }
 
     // Para pasos 3, 4 y 5 aseguramos un expediente abierto (el actual o el último evaluado)
     let activeRep = report;
@@ -538,6 +545,9 @@ export default function App() {
     }
     if (activeSection === 'verify') {
       return [{ label: 'Verificar Acta QR' }, { label: 'Autenticidad SHA-256 & Ed25519' }];
+    }
+    if (activeSection === 'architecture') {
+      return [{ label: 'Arquitectura 2.5D' }, { label: 'Pipeline Agéntico en Vivo' }];
     }
     if (activeSection === 'settings') {
       return [{ label: 'Configuración' }, { label: 'OpenRouter & Modelos IA' }];
@@ -719,6 +729,14 @@ export default function App() {
 
         {activeSection === 'verify' && (
           <VerifyDocumentPanel initialSeal={initialVerifySeal} />
+        )}
+
+        {activeSection === 'architecture' && (
+          <Architecture25DView
+            theme={theme}
+            onOpenEvaluation={handleOpenEvaluation}
+            onToast={pushToast}
+          />
         )}
 
         {activeSection === 'settings' && (

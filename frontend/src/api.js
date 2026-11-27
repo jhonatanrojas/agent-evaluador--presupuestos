@@ -467,3 +467,13 @@ export async function testOpenRouterConnection(payload = {}) {
   if (!res.ok) throw new Error(body.detail || 'No se pudo probar la conexión con OpenRouter');
   return body;
 }
+
+export async function fetchArchitectureLive() {
+  const res = await fetch(`${API_BASE}/system/architecture-live`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo cargar la telemetría de arquitectura');
+  return body;
+}

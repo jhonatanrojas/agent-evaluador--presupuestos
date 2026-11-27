@@ -26,6 +26,7 @@ from app.security.document_signer import (
     verify_uploaded_pdf_against_registry,
 )
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
+from app.services.architecture_telemetry import build_architecture_live_payload
 from app.services.context_analyzer import analyze_project_context_pdf
 from app.services.evaluation_store import EvaluationManager
 from app.services.financial import fetch_live_bcv_rate
@@ -1355,3 +1356,11 @@ async def test_openrouter_settings(
     result = await test_client.test_connection(model=eff["reasoning_model"])
     result["source"] = source
     return result
+
+
+@api_router.get("/system/architecture-live")
+async def get_architecture_live(request: Request) -> dict[str, Any]:
+    """Retorna telemetría real del sistema, módulos y último lote para la vista 2.5D."""
+    resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    return await build_architecture_live_payload(mgr, get_settings())

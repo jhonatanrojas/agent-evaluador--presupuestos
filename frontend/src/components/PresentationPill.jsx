@@ -8,6 +8,7 @@ const PITCH_STEPS = [
   { id: 'forense', label: '4. Evidencia Forense' },
   { id: 'rag', label: '5. Chat RAG & Acta PDF' },
   { id: 'seguridad', label: '6. Integridad AES-256' },
+  { id: 'arquitectura', label: '7. Arquitectura 2.5D' },
 ];
 
 export function PresentationPill({ activePitchStep, onJump, onExit }) {
