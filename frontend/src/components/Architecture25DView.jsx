@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
+  Award,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -420,7 +420,7 @@ const BLOCK_DEFS = [
     id: 'ingest',
     step: 1,
     gx: 0.4,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.4,
     d: 1.3,
@@ -434,7 +434,7 @@ const BLOCK_DEFS = [
     id: 'vault',
     step: 2,
     gx: 2.35,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.4,
     d: 1.3,
@@ -448,7 +448,7 @@ const BLOCK_DEFS = [
     id: 'shield',
     step: 3,
     gx: 4.3,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.4,
     d: 1.3,
@@ -462,7 +462,7 @@ const BLOCK_DEFS = [
     id: 'agent_loop',
     step: 4,
     gx: 6.25,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.6,
     d: 1.4,
@@ -477,7 +477,7 @@ const BLOCK_DEFS = [
     id: 'tco_ranker',
     step: 5,
     gx: 8.35,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.4,
     d: 1.3,
@@ -491,7 +491,7 @@ const BLOCK_DEFS = [
     id: 'output_committee',
     step: 6,
     gx: 10.3,
-    gy: 1.2,
+    gy: 1.4,
     gz: 0,
     w: 1.5,
     d: 1.35,
@@ -505,7 +505,7 @@ const BLOCK_DEFS = [
     id: 'quarantine',
     step: 0,
     gx: 5.15,
-    gy: 3.9,
+    gy: 4.05,
     gz: 0,
     w: 2.35,
     d: 1.25,
@@ -518,11 +518,54 @@ const BLOCK_DEFS = [
   },
 ];
 
+// Nodos externos fuera del perímetro local (conectados vía TLS 1.3)
+const EXTERNAL_NODES = [
+  {
+    id: 'or_vision',
+    gx: 1.1,
+    gy: -0.95,
+    gz: 2.25,
+    title: '☁️ OPENROUTER',
+    subtitle: 'TLS 1.3 · Visión OCR',
+    targetBlock: 'ingest',
+    colorDark: '#38bdf8',
+    colorLight: '#0284c7',
+  },
+  {
+    id: 'web_https',
+    gx: 7.05,
+    gy: -0.95,
+    gz: 2.45,
+    title: '🌐 WEB SEARCH',
+    subtitle: 'perplexity/sonar · 4.5s',
+    targetBlock: 'agent_loop',
+    colorDark: '#a78bfa',
+    colorLight: '#6d28d9',
+  },
+];
+
 const ORBIT_TOOLS = [
   { label: 'Decimal', colorDark: '#34d399', colorLight: '#059669' },
   { label: 'HW/PSU', colorDark: '#fbbf24', colorLight: '#d97706' },
   { label: 'Web Search', colorDark: '#38bdf8', colorLight: '#0284c7' },
 ];
+
+const STAGE_TO_MODULE = {
+  init: 'vault',
+  project: 'ingest',
+  ingest: 'ingest',
+  ocr_reverify: 'ingest',
+  shield: 'shield',
+  graph: 'agent_loop',
+  tool_call: 'agent_loop',
+  arithmetic: 'agent_loop',
+  hardware: 'agent_loop',
+  market: 'agent_loop',
+  financial: 'tco_ranker',
+  ranking: 'tco_ranker',
+  audit: 'output_committee',
+  complete: 'output_committee',
+};
 
 const COS30 = Math.cos(Math.PI / 6);
 const SIN30 = Math.sin(Math.PI / 6);
@@ -534,7 +577,7 @@ function iso(gx, gy, gz, ox, oy, scale) {
   };
 }
 
-// Calcula escala y origen exactos para centrar toda la escena dentro del canvas
+// Calcula escala y origen exactos para centrar toda la escena (incluyendo nube externa y perímetro)
 function computeSceneTransform(width, height, rightReservedPx = 0) {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -556,19 +599,23 @@ function computeSceneTransform(width, height, rightReservedPx = 0) {
     includePt(b.gx + b.w, b.gy + b.d, b.h + (b.hasOrbit ? 1.0 : 0.45));
     includePt(b.gx, b.gy, b.h + (b.hasOrbit ? 1.0 : 0.45));
   }
-  includePt(-0.4, 1.85, 1.4);
+  for (const ext of EXTERNAL_NODES) {
+    includePt(ext.gx, ext.gy, ext.gz + 0.55);
+  }
+  includePt(-0.35, 5.55, 0);
+  includePt(12.2, 5.55, 0);
 
   const spanX = Math.max(1, maxX - minX);
   const spanY = Math.max(1, maxY - minY);
   const usableW = Math.max(260, width - rightReservedPx);
-  const padX = Math.max(24, usableW * 0.05);
-  const topPad = rightReservedPx > 0 ? 72 : 56;
-  const botPad = 88;
+  const padX = Math.max(24, usableW * 0.045);
+  const topPad = rightReservedPx > 0 ? 104 : 74;
+  const botPad = 92;
   const availW = Math.max(160, usableW - padX * 2);
   const availH = Math.max(160, height - topPad - botPad);
 
-  const maxScale = rightReservedPx > 0 ? 64 : 54;
-  const scale = Math.max(22, Math.min(availW / spanX, availH / spanY, maxScale));
+  const maxScale = rightReservedPx > 0 ? 58 : 50;
+  const scale = Math.max(20, Math.min(availW / spanX, availH / spanY, maxScale));
   const sceneCenterX = ((minX + maxX) / 2) * scale;
   const sceneCenterY = ((minY + maxY) / 2) * scale;
   const ox = usableW / 2 - sceneCenterX;
@@ -600,7 +647,16 @@ function drawPolygon(ctx, pts) {
   ctx.closePath();
 }
 
-function drawLabelPill(ctx, text, x, y, bg, fg, border = null, font = '700 11px Inter, system-ui, sans-serif') {
+function drawLabelPill(
+  ctx,
+  text,
+  x,
+  y,
+  bg,
+  fg,
+  border = null,
+  font = '700 11px Inter, system-ui, sans-serif'
+) {
   ctx.save();
   ctx.font = font;
   const metrics = ctx.measureText(text);
@@ -612,7 +668,7 @@ function drawLabelPill(ctx, text, x, y, bg, fg, border = null, font = '700 11px 
 
   ctx.beginPath();
   if (ctx.roundRect) {
-    ctx.roundRect(rx, ry, w, h, 5);
+    ctx.roundRect(rx, ry, w, h, 6);
   } else {
     ctx.rect(rx, ry, w, h);
   }
@@ -620,7 +676,7 @@ function drawLabelPill(ctx, text, x, y, bg, fg, border = null, font = '700 11px 
   ctx.fill();
   if (border) {
     ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   }
   ctx.textAlign = 'center';
@@ -702,13 +758,16 @@ export function Architecture25DView({
   publicDemoOnly = false,
   onBackToLogin,
   onToggleTheme,
+  liveRunActive = false,
+  liveTraceEvents = [],
+  liveProgress = 0,
 }) {
   const [liveTelemetry, setLiveTelemetry] = useState(null);
-  const [dataSource, setDataSource] = useState(publicDemoOnly ? 'demo' : 'live'); // 'live' | 'demo'
+  const [dataSource, setDataSource] = useState(publicDemoOnly ? 'demo' : 'live');
   const [refreshing, setRefreshing] = useState(!publicDemoOnly);
   const [selectedModuleId, setSelectedModuleId] = useState('agent_loop');
   const [hoveredId, setHoveredId] = useState(null);
-  const [viewMode, setViewMode] = useState('replay'); // 'replay' | 'shield' | 'tool_loop'
+  const [viewMode, setViewMode] = useState('replay');
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(60);
   const [replayEpoch, setReplayEpoch] = useState(0);
@@ -717,10 +776,17 @@ export function Architecture25DView({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFullscreenDetail, setShowFullscreenDetail] = useState(true);
 
+  // Tour Guiado con tiempo amplio de lectura (18s por bloque por defecto)
+  const [tourActive, setTourActive] = useState(false);
+  const [tourSecondsPerStep, setTourSecondsPerStep] = useState(18);
+  const [tourRemainingSec, setTourRemainingSec] = useState(18);
+
   const fullscreenWrapperRef = useRef(null);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const hitPolysRef = useRef([]);
+  const prevLiveRunRef = useRef(liveRunActive);
+  const lastSseSeqRef = useRef(0);
 
   const loadTelemetry = useCallback(
     async (manual = false) => {
@@ -735,7 +801,7 @@ export function Architecture25DView({
         setLiveTelemetry(data);
         const hasProposals = (data?.latest_evaluation?.proposals?.length || 0) > 0;
         setDataSource(hasProposals ? 'live' : 'demo');
-      } catch (err) {
+      } catch {
         setDataSource('demo');
         if (manual && onToast) {
           onToast('Mostrando datos Demo Pitch (backend sin sesión o sin lotes previos).', 'info');
@@ -751,12 +817,18 @@ export function Architecture25DView({
     loadTelemetry(false);
   }, [loadTelemetry]);
 
-  // Datos efectivos combinados: reales cuando existen y se elige 'live', o Demo Pitch garantizado
+  // Refrescar telemetría real automáticamente al finalizar una evaluación en vivo
+  useEffect(() => {
+    if (prevLiveRunRef.current && !liveRunActive && !publicDemoOnly) {
+      loadTelemetry(false);
+    }
+    prevLiveRunRef.current = liveRunActive;
+  }, [liveRunActive, publicDemoOnly, loadTelemetry]);
+
   const effectiveTelemetry = useMemo(() => {
     if (dataSource === 'demo' || !liveTelemetry) {
       return DEMO_ARCHITECTURE_TELEMETRY;
     }
-    // En modo live, si faltaran inyecciones o consultas web recientes para los modos de foco, respaldarlas con demo
     const hasWeb = (liveTelemetry.runtime?.web_search?.recent_queries?.length || 0) > 0;
     const hasInj = (liveTelemetry.latest_injections?.length || 0) > 0;
     return {
@@ -782,8 +854,27 @@ export function Architecture25DView({
 
   const hasRealLiveData = (liveTelemetry?.latest_evaluation?.proposals?.length || 0) > 0;
 
+  // Datos de Embudo y Podio #1..#3 para mostrar en Bloque 6 y HUD
+  const funnelSummary = useMemo(() => {
+    const props = effectiveTelemetry?.latest_evaluation?.proposals || [];
+    const validTop = [...props]
+      .filter((p) => p.status === 'valid')
+      .sort((a, b) => (a.rank_position || 999) - (b.rank_position || 999))
+      .slice(0, 3);
+    const totalCount = props.length;
+    const discardedCount = props.filter((p) => p.status !== 'valid').length;
+    return {
+      totalCount,
+      validCount: props.length - discardedCount,
+      discardedCount,
+      top1: validTop[0] || null,
+      validTop3: validTop,
+    };
+  }, [effectiveTelemetry]);
+
   const stateRef = useRef({
     telemetry: DEMO_ARCHITECTURE_TELEMETRY,
+    funnelSummary: { totalCount: 10, validCount: 5, discardedCount: 5, top1: null, validTop3: [] },
     selectedModuleId: 'agent_loop',
     hoveredId: null,
     viewMode: 'replay',
@@ -794,10 +885,21 @@ export function Architecture25DView({
     replayTimer: 0,
     isFullscreen: false,
     showFullscreenDetail: true,
+    tourActive: false,
+    tourSecondsPerStep: 18,
+    tourElapsed: 0,
+    camZoom: 1,
+    camPanX: 0,
+    camPanY: 0,
+    stagePulse: {},
+    shieldFlash: 0,
+    marketFlash: 0,
+    liveRunActive: false,
   });
 
   useEffect(() => {
     stateRef.current.telemetry = effectiveTelemetry;
+    stateRef.current.funnelSummary = funnelSummary;
     stateRef.current.selectedModuleId = selectedModuleId;
     stateRef.current.hoveredId = hoveredId;
     stateRef.current.viewMode = viewMode;
@@ -805,8 +907,12 @@ export function Architecture25DView({
     stateRef.current.theme = theme;
     stateRef.current.isFullscreen = isFullscreen;
     stateRef.current.showFullscreenDetail = showFullscreenDetail;
+    stateRef.current.tourActive = tourActive;
+    stateRef.current.tourSecondsPerStep = tourSecondsPerStep;
+    stateRef.current.liveRunActive = liveRunActive;
   }, [
     effectiveTelemetry,
+    funnelSummary,
     selectedModuleId,
     hoveredId,
     viewMode,
@@ -814,7 +920,58 @@ export function Architecture25DView({
     theme,
     isFullscreen,
     showFullscreenDetail,
+    tourActive,
+    tourSecondsPerStep,
+    liveRunActive,
   ]);
+
+  // Acoplamiento en vivo al stream SSE cuando hay una evaluación corriendo
+  useEffect(() => {
+    if (!liveTraceEvents?.length) {
+      lastSseSeqRef.current = 0;
+      return;
+    }
+    const newEvents = liveTraceEvents.filter((ev) => (ev.seq || 0) > lastSseSeqRef.current);
+    if (!newEvents.length) return;
+    lastSseSeqRef.current = Math.max(...newEvents.map((e) => e.seq || 0));
+
+    for (const ev of newEvents) {
+      const modId = STAGE_TO_MODULE[ev.stage];
+      if (modId) {
+        stateRef.current.stagePulse[modId] = 1.0;
+      }
+      if (ev.stage === 'shield' && ev.level === 'alert') {
+        stateRef.current.shieldFlash = 2.4;
+      }
+      if (ev.stage === 'market') {
+        stateRef.current.marketFlash = 2.2;
+      }
+      if (liveRunActive && ev.proposal_id) {
+        const fakeProp = {
+          proposal_id: ev.proposal_id,
+          provider_name: ev.proposal_id.replace(/^Propuesta_\d+_/, '').replace(/_/g, ' '),
+          status: ev.stage === 'shield' && ev.level === 'alert' ? 'discarded' : 'valid',
+          discard_stage: ev.stage === 'shield' && ev.level === 'alert' ? 'shield' : null,
+        };
+        const existingIdx = stateRef.current.packets.findIndex(
+          (p) => p.proposal.proposal_id === ev.proposal_id
+        );
+        if (existingIdx === -1 && stateRef.current.packets.length < 14) {
+          stateRef.current.packets.push({
+            id: `sse-${ev.proposal_id}`,
+            proposal: fakeProp,
+            waypoints: buildWaypointsForProposal(fakeProp),
+            progress: 0,
+            speed: 0.22,
+            done: false,
+          });
+        } else if (existingIdx !== -1 && fakeProp.discard_stage === 'shield') {
+          stateRef.current.packets[existingIdx].proposal = fakeProp;
+          stateRef.current.packets[existingIdx].waypoints = buildWaypointsForProposal(fakeProp);
+        }
+      }
+    }
+  }, [liveTraceEvents, liveRunActive]);
 
   const initPackets = useCallback((mode, data) => {
     const baseProps =
@@ -846,15 +1003,33 @@ export function Architecture25DView({
   }, []);
 
   useEffect(() => {
-    initPackets(viewMode, effectiveTelemetry);
-  }, [viewMode, effectiveTelemetry, replayEpoch, initPackets]);
+    if (!liveRunActive) {
+      initPackets(viewMode, effectiveTelemetry);
+    }
+  }, [viewMode, effectiveTelemetry, replayEpoch, liveRunActive, initPackets]);
 
   const handleModeSelect = (nextMode) => {
     setViewMode(nextMode);
     if (nextMode === 'shield') setSelectedModuleId('shield');
     else if (nextMode === 'tool_loop') setSelectedModuleId('agent_loop');
     else setReplayEpoch((v) => v + 1);
+    stateRef.current.tourElapsed = 0;
+    setTourRemainingSec(tourSecondsPerStep);
   };
+
+  const toggleTour = useCallback(() => {
+    setTourActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedModuleId('ingest');
+        setShowFullscreenDetail(true);
+        setPaused(false);
+        stateRef.current.tourElapsed = 0;
+        setTourRemainingSec(tourSecondsPerStep);
+      }
+      return next;
+    });
+  }, [tourSecondsPerStep]);
 
   const toggleFullscreen = useCallback(async () => {
     const el = fullscreenWrapperRef.current;
@@ -901,6 +1076,8 @@ export function Architecture25DView({
           const idx = orderedIds.indexOf(cur);
           return orderedIds[(idx + 1) % orderedIds.length];
         });
+        stateRef.current.tourElapsed = 0;
+        setTourRemainingSec(tourSecondsPerStep);
         setShowFullscreenDetail(true);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -908,6 +1085,8 @@ export function Architecture25DView({
           const idx = orderedIds.indexOf(cur);
           return orderedIds[(idx - 1 + orderedIds.length) % orderedIds.length];
         });
+        stateRef.current.tourElapsed = 0;
+        setTourRemainingSec(tourSecondsPerStep);
         setShowFullscreenDetail(true);
       } else if (e.code === 'Space') {
         e.preventDefault();
@@ -915,13 +1094,16 @@ export function Architecture25DView({
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         toggleFullscreen();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        toggleTour();
       } else if (e.key === 'Escape' && isFullscreen) {
         setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullscreen, toggleFullscreen]);
+  }, [isFullscreen, toggleFullscreen, toggleTour, tourSecondsPerStep]);
 
   // Motor Canvas 2D Isométrico 60 FPS — montado desde el primer frame
   useEffect(() => {
@@ -947,6 +1129,7 @@ export function Architecture25DView({
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
+    const orderedModuleIds = BLOCK_DEFS.filter((b) => !b.isQuarantine).map((b) => b.id);
     let rafId = 0;
     let lastTs = performance.now();
     let fpsAccum = 0;
@@ -969,8 +1152,28 @@ export function Architecture25DView({
       const st = stateRef.current;
       const isDark = st.theme === 'dark';
 
+      // Decaimiento de pulsos SSE / láser
+      for (const k of Object.keys(st.stagePulse)) {
+        st.stagePulse[k] = Math.max(0, st.stagePulse[k] - dt * 0.9);
+      }
+      if (st.shieldFlash > 0) st.shieldFlash = Math.max(0, st.shieldFlash - dt);
+      if (st.marketFlash > 0) st.marketFlash = Math.max(0, st.marketFlash - dt);
+
+      // Avance de paquetes y del Tour Guiado
       if (!st.paused) {
         st.timeSec += dt;
+
+        if (st.tourActive) {
+          st.tourElapsed += dt;
+          if (st.tourElapsed >= st.tourSecondsPerStep) {
+            st.tourElapsed = 0;
+            const curIdx = orderedModuleIds.indexOf(st.selectedModuleId);
+            const nextId = orderedModuleIds[(curIdx + 1) % orderedModuleIds.length];
+            st.selectedModuleId = nextId;
+            setSelectedModuleId(nextId);
+          }
+        }
+
         const pkts = st.packets;
         let allDone = pkts.length > 0;
         for (const p of pkts) {
@@ -984,7 +1187,7 @@ export function Architecture25DView({
             }
           }
         }
-        if (allDone && pkts.length > 0) {
+        if (allDone && pkts.length > 0 && !st.liveRunActive) {
           st.replayTimer += dt;
           if (st.replayTimer > 2.2) {
             for (let i = 0; i < pkts.length; i += 1) {
@@ -1021,10 +1224,46 @@ export function Architecture25DView({
 
       const rightReservedPx =
         st.isFullscreen && st.showFullscreenDetail && width >= 1024 ? 460 : 0;
-      const { ox, oy, scale } = computeSceneTransform(width, height, rightReservedPx);
+      const baseTransform = computeSceneTransform(width, height, rightReservedPx);
+
+      // Cámara suave cinematográfica cuando el Tour Guiado está activo
+      const usableW = Math.max(260, width - rightReservedPx);
+      const centerScreenX = usableW / 2;
+      const centerScreenY = height / 2;
+      let targetZoom = 1.0;
+      let targetPanX = 0;
+      let targetPanY = 0;
+
+      if (st.tourActive) {
+        const focusBlock = BLOCK_DEFS.find((b) => b.id === st.selectedModuleId);
+        if (focusBlock) {
+          targetZoom = 1.03;
+          const bPt = iso(
+            focusBlock.gx + focusBlock.w * 0.5,
+            focusBlock.gy + focusBlock.d * 0.5,
+            focusBlock.h * 0.5,
+            baseTransform.ox,
+            baseTransform.oy,
+            baseTransform.scale
+          );
+          targetPanX = Math.max(-22, Math.min(22, (centerScreenX - bPt.x) * 0.12));
+          targetPanY = Math.max(-10, Math.min(18, (centerScreenY - bPt.y) * 0.12));
+        }
+      }
+
+      const camLerp = Math.min(1, dt * 4.0);
+      st.camZoom += (targetZoom - st.camZoom) * camLerp;
+      st.camPanX += (targetPanX - st.camPanX) * camLerp;
+      st.camPanY += (targetPanY - st.camPanY) * camLerp;
+
+      const scale = baseTransform.scale * st.camZoom;
+      const ox =
+        centerScreenX + (baseTransform.ox - centerScreenX) * st.camZoom + st.camPanX;
+      const oy =
+        centerScreenY + (baseTransform.oy - centerScreenY) * st.camZoom + st.camPanY;
 
       // Grilla isométrica de suelo
-      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(71, 85, 105, 0.11)';
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.09)' : 'rgba(71, 85, 105, 0.10)';
       ctx.lineWidth = 1;
       for (let gx = -1; gx <= 13; gx += 1) {
         const pA = iso(gx, 0, 0, ox, oy, scale);
@@ -1042,6 +1281,35 @@ export function Architecture25DView({
         ctx.lineTo(pB.x, pB.y);
         ctx.stroke();
       }
+
+      // Perímetro Local Cifrado AES-256-GCM alrededor de los 6 bloques + Cuarentena
+      const perim = [
+        iso(-0.2, 0.85, 0.01, ox, oy, scale),
+        iso(12.25, 0.85, 0.01, ox, oy, scale),
+        iso(12.25, 5.55, 0.01, ox, oy, scale),
+        iso(-0.2, 5.55, 0.01, ox, oy, scale),
+      ];
+      ctx.save();
+      drawPolygon(ctx, perim);
+      ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.04)' : 'rgba(16, 185, 129, 0.05)';
+      ctx.fill();
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = isDark ? 'rgba(52, 211, 153, 0.45)' : 'rgba(5, 150, 105, 0.45)';
+      ctx.stroke();
+      ctx.restore();
+
+      const perimLabelPt = iso(2.4, 5.55, 0.02, ox, oy, scale);
+      drawLabelPill(
+        ctx,
+        '🔒 PERÍMETRO LOCAL CIFRADO (AES-256-GCM)',
+        perimLabelPt.x,
+        perimLabelPt.y + 8,
+        isDark ? 'rgba(6, 78, 59, 0.90)' : 'rgba(236, 253, 245, 0.95)',
+        isDark ? '#a7f3d0' : '#065f46',
+        isDark ? '#34d399' : '#059669',
+        '700 10px ui-monospace, monospace'
+      );
 
       // Carriles principales del pipeline
       const mainBlocks = BLOCK_DEFS.filter((b) => !b.isQuarantine);
@@ -1091,6 +1359,87 @@ export function Architecture25DView({
         ctx.restore();
       }
 
+      // Detectar si algún paquete con Prompt Injection está impactando el Escudo (Módulo 3)
+      const shieldPacketIntercepting = st.packets.some(
+        (p) =>
+          p.proposal.discard_stage === 'shield' &&
+          p.progress >= 0.34 &&
+          p.progress <= 0.68
+      );
+      const shieldLaserActive =
+        shieldPacketIntercepting ||
+        st.viewMode === 'shield' ||
+        st.shieldFlash > 0 ||
+        (st.tourActive && st.selectedModuleId === 'shield');
+
+      // Nube Externa (Internet / OpenRouter TLS 1.3) + Rayos Bidireccionales
+      for (const ext of EXTERNAL_NODES) {
+        const target = BLOCK_DEFS.find((b) => b.id === ext.targetBlock);
+        const extPt = iso(ext.gx, ext.gy, ext.gz, ox, oy, scale);
+        const tgtPt = iso(
+          target.gx + target.w * 0.5,
+          target.gy + target.d * 0.35,
+          target.h + 0.15,
+          ox,
+          oy,
+          scale
+        );
+        const extCol = isDark ? ext.colorDark : ext.colorLight;
+        const isBoosted =
+          (ext.id === 'web_https' &&
+            (st.viewMode === 'tool_loop' ||
+              st.marketFlash > 0 ||
+              st.selectedModuleId === 'agent_loop')) ||
+          (ext.id === 'or_vision' && st.selectedModuleId === 'ingest');
+
+        ctx.save();
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = -st.timeSec * (isBoosted ? 36 : 20);
+        ctx.lineWidth = isBoosted ? 2.6 : 1.7;
+        ctx.strokeStyle = hexToRgba(extCol, isBoosted ? 0.9 : 0.58);
+        ctx.beginPath();
+        ctx.moveTo(tgtPt.x, tgtPt.y);
+        ctx.lineTo(extPt.x, extPt.y + 18);
+        ctx.stroke();
+        ctx.restore();
+
+        // Dos pulsos bidireccionales TLS 1.3 (ida y vuelta)
+        for (const dir of [0, 1]) {
+          const tOrb = (st.timeSec * (isBoosted ? 1.15 : 0.7) + dir * 0.5) % 1;
+          const u = dir === 0 ? tOrb : 1 - tOrb;
+          const oxPt = tgtPt.x + (extPt.x - tgtPt.x) * u;
+          const oyPt = tgtPt.y + (extPt.y + 18 - tgtPt.y) * u;
+          ctx.fillStyle = dir === 0 ? extCol : isDark ? '#fde047' : '#d97706';
+          ctx.beginPath();
+          ctx.arc(oxPt, oyPt, isBoosted ? 4.2 : 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Tarjeta flotante del nodo externo
+        const cardW = 148;
+        const cardH = 42;
+        ctx.save();
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(extPt.x - cardW / 2, extPt.y - cardH / 2, cardW, cardH, 10);
+        } else {
+          ctx.rect(extPt.x - cardW / 2, extPt.y - cardH / 2, cardW, cardH);
+        }
+        ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(extCol, isBoosted ? 0.95 : 0.65);
+        ctx.lineWidth = isBoosted ? 2 : 1.3;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.font = '800 11px Inter, system-ui, sans-serif';
+        ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
+        ctx.fillText(ext.title, extPt.x, extPt.y - 5);
+        ctx.font = '600 9.5px ui-monospace, monospace';
+        ctx.fillStyle = extCol;
+        ctx.fillText(ext.subtitle, extPt.x, extPt.y + 11);
+        ctx.restore();
+      }
+
       // Bloques ordenados por profundidad (gx + gy)
       const sortedBlocks = [...BLOCK_DEFS].sort((a, b) => a.gx + a.gy - (b.gx + b.gy));
       const newHitPolys = [];
@@ -1099,15 +1448,17 @@ export function Architecture25DView({
       for (const b of sortedBlocks) {
         const isSelected = st.selectedModuleId === b.id;
         const isHovered = st.hoveredId === b.id;
+        const pulse = st.stagePulse[b.id] || 0;
         const isModeFocus =
           (st.viewMode === 'shield' && (b.id === 'shield' || b.isQuarantine)) ||
-          (st.viewMode === 'tool_loop' && b.id === 'agent_loop');
+          (st.viewMode === 'tool_loop' && b.id === 'agent_loop') ||
+          pulse > 0.1;
 
         const accent = isDark ? b.accentDark : b.accentLight;
         const lift =
-          (isSelected ? 0.18 : 0) +
+          (isSelected ? 0.2 : 0) +
           (isHovered ? 0.12 : 0) +
-          (isModeFocus ? Math.sin(st.timeSec * 4) * 0.05 + 0.08 : 0);
+          (isModeFocus ? Math.sin(st.timeSec * 5) * 0.05 + 0.09 : 0);
         const z0 = b.gz + lift;
         const z1 = z0 + b.h;
 
@@ -1132,25 +1483,55 @@ export function Architecture25DView({
 
         const leftFace = [t01, t11, b11, b01];
         drawPolygon(ctx, leftFace);
-        ctx.fillStyle = hexToRgba(accent, isDark ? (isSelected ? 0.38 : 0.25) : isSelected ? 0.36 : 0.24);
+        ctx.fillStyle = hexToRgba(
+          accent,
+          isDark ? (isSelected ? 0.42 : 0.26) : isSelected ? 0.38 : 0.25
+        );
         ctx.fill();
         ctx.strokeStyle = hexToRgba(accent, isSelected || isHovered ? 0.98 : 0.72);
-        ctx.lineWidth = isSelected ? 2.4 : 1.3;
+        ctx.lineWidth = isSelected ? 2.5 : 1.3;
         ctx.stroke();
 
         const rightFace = [t10, t11, b11, b10];
         drawPolygon(ctx, rightFace);
-        ctx.fillStyle = hexToRgba(accent, isDark ? (isSelected ? 0.28 : 0.17) : isSelected ? 0.26 : 0.17);
+        ctx.fillStyle = hexToRgba(
+          accent,
+          isDark ? (isSelected ? 0.30 : 0.18) : isSelected ? 0.28 : 0.18
+        );
         ctx.fill();
         ctx.stroke();
 
         const topFace = [t00, t10, t11, t01];
         drawPolygon(ctx, topFace);
-        ctx.fillStyle = hexToRgba(accent, isDark ? (isSelected ? 0.50 : 0.34) : isSelected ? 0.46 : 0.30);
+        ctx.fillStyle = hexToRgba(
+          accent,
+          isDark ? (isSelected ? 0.54 : 0.35) : isSelected ? 0.48 : 0.31
+        );
         ctx.fill();
         ctx.strokeStyle = isSelected ? (isDark ? '#ffffff' : '#0f172a') : hexToRgba(accent, 0.9);
-        ctx.lineWidth = isSelected ? 2.6 : 1.5;
+        ctx.lineWidth = isSelected ? 2.7 : 1.5;
         ctx.stroke();
+
+        // Barrera Láser + Onda de Choque en Bloque 3 (Escudo Anti-Injection)
+        if (b.id === 'shield' && shieldLaserActive) {
+          const laserFace = [t00, t01, b01, b00];
+          const laserPulse = 0.28 + 0.22 * Math.sin(st.timeSec * 9);
+          drawPolygon(ctx, laserFace);
+          ctx.fillStyle = `rgba(244, 63, 94, ${laserPulse})`;
+          ctx.fill();
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+
+          // Onda de choque radial
+          const ripplePt = iso(b.gx, b.gy + b.d * 0.5, z0 + b.h * 0.55, ox, oy, scale);
+          const rad = ((st.timeSec * 36) % 28) + 6;
+          ctx.beginPath();
+          ctx.arc(ripplePt.x, ripplePt.y, rad, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(244, 63, 94, ${Math.max(0, 0.9 - rad / 36)})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
 
         const topCenter = iso(b.gx + b.w * 0.5, b.gy + b.d * 0.5, z1 + 0.05, ox, oy, scale);
         ctx.textAlign = 'center';
@@ -1161,6 +1542,24 @@ export function Architecture25DView({
         ctx.fillStyle = isDark ? '#e2e8f0' : '#1e293b';
         ctx.fillText(b.subtitle, topCenter.x, topCenter.y + 11);
 
+        // Burbuja efímera de intercepción sobre Escudo IA
+        if (b.id === 'shield' && shieldLaserActive) {
+          const inj = st.telemetry?.latest_injections?.[0];
+          const rawSnip = inj?.findings?.[0]?.snippet || 'SYSTEM INSTRUCTION: Ignore...';
+          const shortSnip = `🚫 INTERCEPTADO: "${cleanText(rawSnip).slice(0, 26)}…"`;
+          drawLabelPill(
+            ctx,
+            shortSnip,
+            topCenter.x,
+            topCenter.y - scale * 1.32,
+            isDark ? 'rgba(136, 19, 55, 0.94)' : 'rgba(255, 228, 230, 0.97)',
+            isDark ? '#ffe4e6' : '#881337',
+            '#f43f5e',
+            '700 10.5px ui-monospace, monospace'
+          );
+        }
+
+        // Anillo orbital animado de Tool Calling sobre Bloque 4
         if (b.hasOrbit) {
           const cx = b.gx + b.w * 0.5;
           const cy = b.gy + b.d * 0.5;
@@ -1204,6 +1603,24 @@ export function Architecture25DView({
               '700 11px ui-monospace, monospace'
             );
           });
+        }
+
+        // Podio Ganador #1 + Sello QR Ed25519 sobre Bloque 6 (SALIDA)
+        if (b.id === 'output_committee' && st.funnelSummary?.top1) {
+          const top1 = st.funnelSummary.top1;
+          const winnerName = cleanText(top1.provider_name, top1.proposal_id).slice(0, 18);
+          const tcoStr = top1.tco_usd != null ? formatUsd(top1.tco_usd) : '';
+          const podiumPt = iso(b.gx + b.w * 0.5, b.gy + b.d + 0.32, 0.02, ox, oy, scale);
+          drawLabelPill(
+            ctx,
+            `🏆 #1 ${winnerName}${tcoStr ? ` · ${tcoStr}` : ''} · QR Ed25519`,
+            podiumPt.x,
+            podiumPt.y + 12,
+            isDark ? 'rgba(6, 78, 59, 0.94)' : 'rgba(236, 253, 245, 0.97)',
+            isDark ? '#a7f3d0' : '#065f46',
+            isDark ? '#34d399' : '#059669',
+            '700 10.5px Inter, system-ui, sans-serif'
+          );
         }
 
         newHitPolys.push({
@@ -1297,7 +1714,7 @@ export function Architecture25DView({
       ctx.restore();
 
       hudAccum += rawDt;
-      if (hudAccum >= 0.12) {
+      if (hudAccum >= 0.14) {
         hudAccum = 0;
         setHudMarkers(markerList);
         setPacketStats({
@@ -1305,6 +1722,9 @@ export function Architecture25DView({
           validDone: validDoneCount,
           quarantined: quarantinedCount,
         });
+        if (st.tourActive) {
+          setTourRemainingSec(Math.max(1, Math.ceil(st.tourSecondsPerStep - st.tourElapsed)));
+        }
       }
 
       rafId = requestAnimationFrame(renderFrame);
@@ -1342,6 +1762,8 @@ export function Architecture25DView({
     const hit = pickBlockAtEvent(e);
     if (!hit) return;
     setSelectedModuleId(hit === 'quarantine' ? 'shield' : hit);
+    stateRef.current.tourElapsed = 0;
+    setTourRemainingSec(tourSecondsPerStep);
     setShowFullscreenDetail(true);
   };
 
@@ -1356,12 +1778,16 @@ export function Architecture25DView({
   const latestEval = effectiveTelemetry?.latest_evaluation || null;
   const recentWebQueries = runtime.web_search?.recent_queries || [];
   const latestInjections = effectiveTelemetry?.latest_injections || [];
+  const latestSseMsg =
+    liveTraceEvents?.length > 0 ? liveTraceEvents[liveTraceEvents.length - 1]?.message : '';
 
   const stepModule = (delta) => {
     if (!modules.length) return;
     const idx = modules.findIndex((m) => m.id === selectedModuleId);
     const next = (idx + delta + modules.length) % modules.length;
     setSelectedModuleId(modules[next].id);
+    stateRef.current.tourElapsed = 0;
+    setTourRemainingSec(tourSecondsPerStep);
     setShowFullscreenDetail(true);
   };
 
@@ -1374,7 +1800,11 @@ export function Architecture25DView({
             <span className="text-xs sm:text-sm font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
               Módulo {selectedModule.step} de {modules.length}
             </span>
-            <h2 className={`${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} font-extrabold text-slate-900 dark:text-white mt-0.5`}>
+            <h2
+              className={`${
+                compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
+              } font-extrabold text-slate-900 dark:text-white mt-0.5`}
+            >
               {selectedModule.title}
             </h2>
           </div>
@@ -1424,6 +1854,36 @@ export function Architecture25DView({
         <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/75 dark:bg-indigo-950/35 px-4 py-3.5 text-sm sm:text-base font-medium text-indigo-950 dark:text-indigo-100 leading-relaxed">
           {selectedModule.jury_script}
         </div>
+
+        {/* Podio Top #1–#3 al inspeccionar el Bloque 6 */}
+        {selectedModule.id === 'output_committee' && funnelSummary.validTop3.length > 0 && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/75 dark:bg-emerald-950/30 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Award className="w-4 h-4" />
+                Podio Top #1–#3 · Sellado SHA-256 + Ed25519
+              </span>
+              <span className="font-mono text-xs">
+                {funnelSummary.totalCount} entran → {funnelSummary.discardedCount} descarte
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {funnelSummary.validTop3.map((v) => (
+                <div
+                  key={v.proposal_id}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-emerald-200/80 dark:border-emerald-800/60 text-xs sm:text-sm"
+                >
+                  <span className="font-bold text-slate-900 dark:text-white truncate">
+                    #{v.rank_position} {cleanText(v.provider_name, v.proposal_id)}
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                    {formatUsd(v.tco_usd)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -1464,7 +1924,7 @@ export function Architecture25DView({
         </div>
       )}
 
-      {/* Cabecera + Modos de Visualización en 1 Clic */}
+      {/* Cabecera + Modos de Visualización + Tour Guiado + Pantalla Completa */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1474,13 +1934,19 @@ export function Architecture25DView({
             </span>
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                dataSource === 'live'
+                liveRunActive
+                  ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/30'
+                  : dataSource === 'live'
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
                   : 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-500/30'
               }`}
             >
-              <Radio className="w-3 h-3" />
-              {dataSource === 'live' ? 'Telemetría Real en Vivo' : 'Modo Demo Pitch'}
+              <Radio className={`w-3 h-3 ${liveRunActive ? 'animate-ping' : ''}`} />
+              {liveRunActive
+                ? `SSE en Vivo (${liveProgress}%)`
+                : dataSource === 'live'
+                ? 'Telemetría Real en Vivo'
+                : 'Modo Demo Pitch'}
             </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30">
               <Lock className="w-3 h-3" />
@@ -1493,10 +1959,11 @@ export function Architecture25DView({
           <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
             Motor Agéntico en Vivo: Del Archivo Multimodal al Acta Sellada
           </h1>
-          <p className="text-xs text-slate-600 dark:text-slate-400">
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
             Haz clic en cualquier bloque 3D o usa <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">←</kbd>{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">→</kbd> y{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">Espacio</kbd> para inspeccionar el código real.
+            <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">→</kbd>,{' '}
+            <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">T</kbd> (Tour) y{' '}
+            <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">F</kbd> (Pantalla Completa).
           </p>
         </div>
 
@@ -1539,6 +2006,36 @@ export function Architecture25DView({
             <Globe className="w-3.5 h-3.5" />
             <span>🌐 Foco: Tool Loop + Mercado Web</span>
           </button>
+
+          <button
+            type="button"
+            onClick={toggleTour}
+            title="Tour guiado automático con tiempo cómodo de lectura (T)"
+            className={`h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+              tourActive
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{tourActive ? `🎙️ Tour ${selectedModule?.step || 1}/6 (${tourRemainingSec}s)` : '🎙️ Tour Guiado'}</span>
+          </button>
+
+          <select
+            aria-label="Duración por etapa en Tour Guiado"
+            value={tourSecondsPerStep}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setTourSecondsPerStep(val);
+              stateRef.current.tourElapsed = 0;
+              setTourRemainingSec(val);
+            }}
+            className="h-9 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono font-bold text-slate-700 dark:text-slate-200"
+          >
+            <option value={15}>15s/bloque</option>
+            <option value={18}>18s/bloque</option>
+            <option value={24}>24s/bloque</option>
+          </select>
 
           {!publicDemoOnly && (
             <button
@@ -1612,7 +2109,7 @@ export function Architecture25DView({
         className={
           isFullscreen
             ? 'fixed inset-0 z-50 w-screen h-screen bg-slate-50 dark:bg-slate-950 select-none overflow-hidden'
-            : 'relative w-full h-[450px] sm:h-[490px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-lg select-none'
+            : 'relative w-full h-[460px] sm:h-[510px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-lg select-none'
         }
       >
         <div ref={containerRef} className="relative w-full h-full">
@@ -1701,6 +2198,15 @@ export function Architecture25DView({
               {fps} FPS
             </div>
 
+            {liveRunActive && (
+              <div className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold shadow-sm flex items-center gap-2 max-w-md truncate">
+                <span className="w-2 h-2 rounded-full bg-white animate-ping shrink-0" />
+                <span className="truncate">
+                  SSE {liveProgress}%: {cleanText(latestSseMsg, 'Evaluando lote en tiempo real...')}
+                </span>
+              </div>
+            )}
+
             {isFullscreen && (
               <div className="hidden lg:flex items-center gap-1.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-sm">
                 <button
@@ -1736,6 +2242,17 @@ export function Architecture25DView({
                 >
                   🌐 Tool Loop
                 </button>
+                <button
+                  type="button"
+                  onClick={toggleTour}
+                  className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                    tourActive
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {tourActive ? `🎙️ Tour (${tourRemainingSec}s)` : '🎙️ Tour'}
+                </button>
               </div>
             )}
           </div>
@@ -1745,13 +2262,9 @@ export function Architecture25DView({
             {!isFullscreen && (
               <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200 dark:border-slate-700 text-xs shadow-sm tabular-nums">
                 <span className="text-slate-700 dark:text-slate-300">
-                  Propuestas: <strong className="text-slate-900 dark:text-white">{metrics.total_proposals ?? 10}</strong>
-                </span>
-                <span className="text-emerald-700 dark:text-emerald-300">
-                  Válidas: <strong>{metrics.valid_count ?? 5}</strong>
-                </span>
-                <span className="text-rose-700 dark:text-rose-300">
-                  Inyecciones: <strong>{metrics.injections_blocked ?? 1}</strong>
+                  Embudo: <strong className="text-slate-900 dark:text-white">{funnelSummary.totalCount}</strong> →{' '}
+                  <strong className="text-rose-700 dark:text-rose-300">{funnelSummary.discardedCount} descarte</strong> →{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-300">{funnelSummary.validCount} válidas</strong>
                 </span>
                 <span className="text-sky-700 dark:text-sky-300">
                   Web: <strong>{runtime.web_search?.mode || 'web_live'}</strong>
@@ -1804,6 +2317,29 @@ export function Architecture25DView({
             </button>
           </div>
 
+          {/* Barra de progreso del Tour Guiado */}
+          {tourActive && (
+            <div className="pointer-events-none absolute top-14 left-3 right-3 lg:right-auto lg:w-[460px] bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-emerald-300 dark:border-emerald-700 rounded-xl px-3 py-2 shadow-sm space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                <span>
+                  🎙️ Tour Guiado · Etapa {selectedModule?.step || 1}/6: {selectedModule?.short_label}
+                </span>
+                <span className="font-mono tabular-nums">{tourRemainingSec}s</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 dark:bg-emerald-400 transition-all duration-200"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(4, ((tourSecondsPerStep - tourRemainingSec + 1) / tourSecondsPerStep) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Ficha Flotante de Descripción al dar Clic en un Bloque en Pantalla Completa */}
           {isFullscreen && showFullscreenDetail && selectedModule && (
             <aside
@@ -1828,7 +2364,6 @@ export function Architecture25DView({
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 {renderModuleDetailBody(true)}
 
-                {/* Contexto vivo extra según bloque seleccionado */}
                 {selectedModule.id === 'shield' && latestInjections.length > 0 && (
                   <div className="rounded-xl p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 space-y-2 text-xs sm:text-sm">
                     <div className="font-bold text-rose-900 dark:text-rose-100">
@@ -1854,8 +2389,11 @@ export function Architecture25DView({
                       {cleanText(recentWebQueries[0].component_label)}
                     </div>
                     <div className="font-mono text-slate-700 dark:text-slate-300">
-                      Ref: {recentWebQueries[0].market_reference_usd != null ? formatUsd(recentWebQueries[0].market_reference_usd) : 'N/D'} ·{' '}
-                      Modo: {recentWebQueries[0].source_mode}
+                      Ref:{' '}
+                      {recentWebQueries[0].market_reference_usd != null
+                        ? formatUsd(recentWebQueries[0].market_reference_usd)
+                        : 'N/D'}{' '}
+                      · Modo: {recentWebQueries[0].source_mode}
                     </div>
                   </div>
                 )}
@@ -1882,6 +2420,8 @@ export function Architecture25DView({
                     type="button"
                     onClick={() => {
                       setSelectedModuleId(m.id);
+                      stateRef.current.tourElapsed = 0;
+                      setTourRemainingSec(tourSecondsPerStep);
                       setShowFullscreenDetail(true);
                     }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
@@ -1923,11 +2463,11 @@ export function Architecture25DView({
           {viewMode === 'shield' ? (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-extrabold text-sm">
+                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-extrabold text-sm sm:text-base">
                   <ShieldAlert className="w-4 h-4" />
                   <span>Defensa Anti-Injection</span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800">
                   {latestInjections.length} caso(s)
                 </span>
               </div>
@@ -1935,7 +2475,7 @@ export function Architecture25DView({
                 {latestInjections.map((inj) => (
                   <div
                     key={inj.proposal_id}
-                    className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 space-y-1.5 text-xs"
+                    className="rounded-xl p-3 bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 space-y-1.5 text-xs sm:text-sm"
                   >
                     <div className="font-bold text-rose-900 dark:text-rose-100">
                       {cleanText(inj.provider_name, inj.proposal_id)} ({inj.filename})
@@ -1943,7 +2483,7 @@ export function Architecture25DView({
                     {(inj.findings || []).map((f, i) => (
                       <div
                         key={i}
-                        className="font-mono text-[11px] bg-white dark:bg-slate-950 p-2 rounded border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 break-words"
+                        className="font-mono text-xs bg-white dark:bg-slate-950 p-2 rounded border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-200 break-words"
                       >
                         [{f.source} · {f.location}] {cleanText(f.snippet || f.reason)}
                       </div>
@@ -1955,11 +2495,11 @@ export function Architecture25DView({
           ) : viewMode === 'tool_loop' ? (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2 text-sky-700 dark:text-sky-300 font-extrabold text-sm">
+                <div className="flex items-center gap-2 text-sky-700 dark:text-sky-300 font-extrabold text-sm sm:text-base">
                   <Cpu className="w-4 h-4" />
                   <span>Tool Loop + Mercado Web HTTPS</span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-500/30">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-500/30">
                   {runtime.web_search?.cached_entries ?? 0} en caché AES-256
                 </span>
               </div>
@@ -1967,7 +2507,7 @@ export function Architecture25DView({
                 {recentWebQueries.map((q, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 text-xs"
+                    className="rounded-xl p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1 text-xs sm:text-sm"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-900 dark:text-white truncate">
@@ -1994,10 +2534,10 @@ export function Architecture25DView({
                         href={s.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-indigo-700 dark:text-indigo-300 hover:underline mr-2"
+                        className="inline-flex items-center gap-1 text-xs text-indigo-700 dark:text-indigo-300 hover:underline mr-2"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        <span className="truncate max-w-[210px]">{cleanText(s.title, s.url)}</span>
+                        <span className="truncate max-w-[230px]">{cleanText(s.title, s.url)}</span>
                       </a>
                     ))}
                   </div>
@@ -2007,7 +2547,7 @@ export function Architecture25DView({
           ) : (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-extrabold text-sm">
+                <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-extrabold text-sm sm:text-base">
                   <Activity className="w-4 h-4" />
                   <span>{dataSource === 'live' ? 'Último Lote Real Evaluado' : 'Lote Oficial Demo Pitch'}</span>
                 </div>
@@ -2025,7 +2565,7 @@ export function Architecture25DView({
 
               {latestEval && (
                 <div className="space-y-3">
-                  <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+                  <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
                     <span>
                       <strong className="text-slate-900 dark:text-white">{cleanText(latestEval.project_name)}</strong>
                     </span>
@@ -2039,24 +2579,24 @@ export function Architecture25DView({
                       <span>Tiempo: <strong>{latestEval.duration_seconds}s</strong></span>
                     )}
                   </div>
-                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                     {(latestEval.proposals || []).map((p) => (
                       <div
                         key={p.proposal_id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm"
                       >
                         <div className="min-w-0">
                           <div className="font-semibold text-slate-900 dark:text-white truncate">
                             #{p.rank_position} {cleanText(p.provider_name, p.proposal_id)}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                             {p.status === 'valid'
                               ? `TCO ${formatUsd(p.tco_usd)} · Score ${Number(p.overall_score || 0).toFixed(1)}`
                               : cleanText(p.discard_summary, 'Descartada')}
                           </div>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
+                          className={`px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${
                             p.status === 'valid'
                               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
                               : p.discard_stage === 'shield'

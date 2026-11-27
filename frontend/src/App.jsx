@@ -774,6 +774,9 @@ export default function App() {
             theme={theme}
             onOpenEvaluation={handleOpenEvaluation}
             onToast={pushToast}
+            liveRunActive={isRunning}
+            liveTraceEvents={traceEvents}
+            liveProgress={progress}
           />
         )}
 
