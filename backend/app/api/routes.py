@@ -40,11 +40,15 @@ from app.services.exporter import (
 )
 from app.services.ingestor import IngestionError
 from app.services.openrouter_settings import (
+    DEFAULT_MARKET_REGION_MODE,
     OPENROUTER_SETTING_KEY,
+    VE_MARKET_PORTAL_PRESETS,
     apply_openrouter_config_to_app,
     build_openrouter_client_from_config,
     build_public_openrouter_config,
+    normalize_and_validate_market_domains,
     resolve_effective_openrouter_config,
+    resolve_market_sources_config,
 )
 from app.services.verdict_tts import (
     VerdictTTSError,
@@ -1188,7 +1192,7 @@ async def download_practice_file(
     )
 
 
-# --- Configuración Segura de OpenRouter y Modelos ---
+# --- Configuración Segura de OpenRouter, Modelos y Fuentes de Mercado ---
 class OpenRouterSettingsUpdateRequest(StrictModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     api_key: str | None = None
@@ -1198,6 +1202,12 @@ class OpenRouterSettingsUpdateRequest(StrictModel):
     embedding_model: str | None = None
     base_url: str | None = None
     reset_to_env: bool = False
+    market_region_mode: Literal["global_default", "venezuela_mix"] | None = None
+    include_ve_portals: bool | None = None
+    selected_ve_portals: list[str] | None = None
+    custom_market_domains: list[str] | None = None
+    import_markup_pct: float | None = None
+    reset_market_defaults: bool = False
 
 
 class OpenRouterTestRequest(StrictModel):
@@ -1209,7 +1219,7 @@ class OpenRouterTestRequest(StrictModel):
 
 @api_router.get("/settings/openrouter")
 async def get_openrouter_settings(request: Request) -> dict[str, Any]:
-    """Devuelve modelos efectivos, defaults de .env y estado enmascarado de API key."""
+    """Devuelve modelos efectivos, defaults de .env, fuentes de mercado y estado enmascarado de API key."""
     resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     return build_public_openrouter_config(mgr.db, get_settings())
@@ -1219,7 +1229,7 @@ async def get_openrouter_settings(request: Request) -> dict[str, Any]:
 async def update_openrouter_settings(
     request: Request, body: OpenRouterSettingsUpdateRequest
 ) -> dict[str, Any]:
-    """Guarda overrides cifrados AES-256-GCM y aplica en vivo sobre evaluación y RAG."""
+    """Guarda overrides cifrados AES-256-GCM y aplica en vivo sobre evaluación, mercado y RAG."""
     user = resolve_request_user(
         request, required_roles=("evaluador", "aprobador"), require_auth=True
     )
@@ -1232,17 +1242,74 @@ async def update_openrouter_settings(
             detail="El endpoint de OpenRouter debe usar HTTPS.",
         )
 
+    validated_custom_domains: list[str] | None = None
+    if body.custom_market_domains is not None:
+        try:
+            validated_custom_domains = normalize_and_validate_market_domains(
+                body.custom_market_domains
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    validated_ve_portals: list[str] | None = None
+    if body.selected_ve_portals is not None:
+        allowed_ve = set(VE_MARKET_PORTAL_PRESETS)
+        cleaned_ve: list[str] = []
+        for item in body.selected_ve_portals:
+            dom = str(item or "").strip().lower()
+            if dom not in allowed_ve:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Portal VE no reconocido en presets: '{item}'.",
+                )
+            if dom not in cleaned_ve:
+                cleaned_ve.append(dom)
+        validated_ve_portals = cleaned_ve
+
+    if body.import_markup_pct is not None:
+        if body.import_markup_pct < 0.0 or body.import_markup_pct > 100.0:
+            raise HTTPException(
+                status_code=400,
+                detail="El margen de nacionalización referencial debe estar entre 0% y 100%.",
+            )
+
     if body.reset_to_env:
         mgr.db.delete_setting(OPENROUTER_SETTING_KEY)
         audit_details: dict[str, Any] = {"reset_to_env": True}
     else:
         existing = mgr.db.get_encrypted_setting(OPENROUTER_SETTING_KEY) or {}
+        existing_market = resolve_market_sources_config(existing)
         next_payload: dict[str, Any] = {
             "api_key": "" if body.clear_custom_api_key else str(existing.get("api_key") or ""),
             "vision_model": str(existing.get("vision_model") or ""),
             "reasoning_model": str(existing.get("reasoning_model") or ""),
             "embedding_model": str(existing.get("embedding_model") or ""),
             "base_url": str(existing.get("base_url") or ""),
+            "market_region_mode": (
+                DEFAULT_MARKET_REGION_MODE
+                if body.reset_market_defaults
+                else existing_market["market_region_mode"]
+            ),
+            "include_ve_portals": (
+                False
+                if body.reset_market_defaults
+                else existing_market["include_ve_portals"]
+            ),
+            "selected_ve_portals": (
+                []
+                if body.reset_market_defaults
+                else existing_market["selected_ve_portals"]
+            ),
+            "custom_market_domains": (
+                []
+                if body.reset_market_defaults
+                else existing_market["custom_market_domains"]
+            ),
+            "import_markup_pct": (
+                0.0
+                if body.reset_market_defaults
+                else existing_market["import_markup_pct"]
+            ),
         }
         api_key_updated = False
         if body.api_key:
@@ -1257,16 +1324,35 @@ async def update_openrouter_settings(
         if body.base_url is not None:
             next_payload["base_url"] = body.base_url.rstrip("/") if body.base_url else ""
 
+        if not body.reset_market_defaults:
+            if body.market_region_mode is not None:
+                next_payload["market_region_mode"] = body.market_region_mode
+            if body.include_ve_portals is not None:
+                next_payload["include_ve_portals"] = body.include_ve_portals
+            if validated_ve_portals is not None:
+                next_payload["selected_ve_portals"] = validated_ve_portals
+                if validated_ve_portals and body.include_ve_portals is None:
+                    next_payload["include_ve_portals"] = True
+            if validated_custom_domains is not None:
+                next_payload["custom_market_domains"] = validated_custom_domains
+            if body.import_markup_pct is not None:
+                next_payload["import_markup_pct"] = round(body.import_markup_pct, 2)
+
         mgr.db.save_encrypted_setting(
             OPENROUTER_SETTING_KEY, next_payload, updated_by=user.username
         )
         audit_details = {
             "reset_to_env": False,
+            "reset_market_defaults": body.reset_market_defaults,
             "api_key_updated": api_key_updated,
             "clear_custom_api_key": body.clear_custom_api_key,
             "vision_model": next_payload["vision_model"] or cfg.openrouter_vision_model,
             "reasoning_model": next_payload["reasoning_model"] or cfg.openrouter_reasoning_model,
             "embedding_model": next_payload["embedding_model"] or cfg.openrouter_embedding_model,
+            "market_region_mode": next_payload["market_region_mode"],
+            "include_ve_portals": next_payload["include_ve_portals"],
+            "custom_market_domains_count": len(next_payload["custom_market_domains"]),
+            "import_markup_pct": next_payload["import_markup_pct"],
         }
 
     apply_openrouter_config_to_app(request.app, mgr.db, cfg)

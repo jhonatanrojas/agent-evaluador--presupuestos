@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -13,6 +14,115 @@ from app.services.openrouter_client import OpenRouterClient
 _PLACEHOLDER_KEY = "sk-or-v1-reemplazar"
 _MASK_VALUE = "••••••••••••••••"
 OPENROUTER_SETTING_KEY = "openrouter"
+
+DEFAULT_MARKET_REGION_MODE = "global_default"
+ALLOWED_MARKET_REGION_MODES = {"global_default", "venezuela_mix"}
+VE_MARKET_PORTAL_PRESETS: tuple[str, ...] = (
+    "mercadolibre.com.ve",
+    "soytechno.com",
+    "ivoo.com",
+    "daka.com.ve",
+)
+MAX_CUSTOM_MARKET_DOMAINS = 10
+_HOSTNAME_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
+_IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+def normalize_and_validate_market_domains(
+    raw_domains: list[str] | None,
+) -> list[str]:
+    """Normaliza y valida una lista de hostnames seguros (sin esquema/rutas/IPs)."""
+    if not raw_domains:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_domains:
+        token = str(raw or "").strip().lower()
+        if not token:
+            continue
+        if token.startswith("https://"):
+            token = token[8:]
+        elif token.startswith("http://"):
+            token = token[7:]
+        if token.endswith("/"):
+            token = token[:-1]
+        if token.startswith("www."):
+            token = token[4:]
+        if (
+            any(ch in token for ch in ("/", "?", "#", "@", ":", " "))
+            or any(ch.isspace() for ch in token)
+            or _IPV4_RE.match(token)
+            or token == "localhost"
+            or token.endswith((".local", ".internal"))
+            or not _HOSTNAME_RE.match(token)
+        ):
+            raise ValueError(
+                f"Dominio de referencia inválido: '{raw}'. Usa solo el hostname (ej. soytechno.com)."
+            )
+        if token not in seen:
+            seen.add(token)
+            cleaned.append(token)
+    if len(cleaned) > MAX_CUSTOM_MARKET_DOMAINS:
+        raise ValueError(
+            f"Máximo {MAX_CUSTOM_MARKET_DOMAINS} dominios personalizados permitidos."
+        )
+    return cleaned
+
+
+def resolve_market_sources_config(stored: dict[str, Any] | None) -> dict[str, Any]:
+    """Resuelve fuentes de mercado configuradas manteniendo valores por defecto neutros."""
+    data = stored or {}
+    raw_mode = str(data.get("market_region_mode") or DEFAULT_MARKET_REGION_MODE).strip().lower()
+    mode = raw_mode if raw_mode in ALLOWED_MARKET_REGION_MODES else DEFAULT_MARKET_REGION_MODE
+
+    include_ve = bool(data.get("include_ve_portals", False))
+    raw_ve = data.get("selected_ve_portals")
+    preset_set = set(VE_MARKET_PORTAL_PRESETS)
+    selected_ve: list[str] = []
+    if isinstance(raw_ve, list):
+        for item in raw_ve:
+            dom = str(item or "").strip().lower()
+            if dom in preset_set and dom not in selected_ve:
+                selected_ve.append(dom)
+
+    if include_ve and not selected_ve:
+        selected_ve = list(VE_MARKET_PORTAL_PRESETS)
+    if mode == "venezuela_mix" and not selected_ve and not data.get("custom_market_domains"):
+        include_ve = True
+        selected_ve = list(VE_MARKET_PORTAL_PRESETS)
+
+    raw_custom = data.get("custom_market_domains")
+    try:
+        custom_domains = (
+            normalize_and_validate_market_domains(list(raw_custom))
+            if isinstance(raw_custom, list)
+            else []
+        )
+    except ValueError:
+        custom_domains = []
+
+    try:
+        markup = float(data.get("import_markup_pct") or 0.0)
+    except (TypeError, ValueError):
+        markup = 0.0
+    markup = round(max(0.0, min(100.0, markup)), 2)
+
+    has_market_override = (
+        mode != DEFAULT_MARKET_REGION_MODE
+        or include_ve
+        or bool(selected_ve)
+        or bool(custom_domains)
+        or markup > 0.0
+    )
+
+    return {
+        "market_region_mode": mode,
+        "include_ve_portals": include_ve,
+        "selected_ve_portals": selected_ve,
+        "custom_market_domains": custom_domains,
+        "import_markup_pct": markup,
+        "has_custom_market_override": has_market_override,
+    }
 
 
 def _is_valid_api_key(key: str | None) -> bool:
@@ -52,10 +162,12 @@ def resolve_effective_openrouter_config(
         str(stored.get("base_url") or "").strip() or cfg.openrouter_base_url
     ).rstrip("/")
 
-    has_custom_override = any(
+    market_cfg = resolve_market_sources_config(stored)
+    has_or_override = any(
         bool(str(stored.get(k) or "").strip())
         for k in ("api_key", "vision_model", "reasoning_model", "embedding_model", "base_url")
     )
+    has_custom_override = has_or_override or market_cfg["has_custom_market_override"]
 
     return {
         "api_key": effective_key,
@@ -66,6 +178,12 @@ def resolve_effective_openrouter_config(
         "embedding_model": embedding_model,
         "base_url": base_url,
         "has_custom_override": has_custom_override,
+        "has_custom_market_override": market_cfg["has_custom_market_override"],
+        "market_region_mode": market_cfg["market_region_mode"],
+        "include_ve_portals": market_cfg["include_ve_portals"],
+        "selected_ve_portals": market_cfg["selected_ve_portals"],
+        "custom_market_domains": market_cfg["custom_market_domains"],
+        "import_markup_pct": market_cfg["import_markup_pct"],
         "updated_by": str(stored.get("_updated_by") or ""),
         "updated_at": str(stored.get("_updated_at") or ""),
     }
@@ -88,6 +206,13 @@ def build_public_openrouter_config(
         "embedding_model": eff["embedding_model"],
         "base_url": eff["base_url"],
         "has_custom_override": eff["has_custom_override"],
+        "has_custom_market_override": eff["has_custom_market_override"],
+        "market_region_mode": eff["market_region_mode"],
+        "include_ve_portals": eff["include_ve_portals"],
+        "selected_ve_portals": eff["selected_ve_portals"],
+        "custom_market_domains": eff["custom_market_domains"],
+        "import_markup_pct": eff["import_markup_pct"],
+        "ve_portal_presets": list(VE_MARKET_PORTAL_PRESETS),
         "updated_by": eff["updated_by"],
         "updated_at": eff["updated_at"],
         "env_defaults": {
@@ -96,6 +221,11 @@ def build_public_openrouter_config(
             "reasoning_model": cfg.openrouter_reasoning_model,
             "embedding_model": cfg.openrouter_embedding_model,
             "base_url": cfg.openrouter_base_url,
+            "market_region_mode": DEFAULT_MARKET_REGION_MODE,
+            "include_ve_portals": False,
+            "selected_ve_portals": [],
+            "custom_market_domains": [],
+            "import_markup_pct": 0.0,
         },
     }
 

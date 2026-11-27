@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
@@ -217,3 +218,183 @@ def test_openrouter_connection_test_and_rbac(tmp_path: Path, monkeypatch) -> Non
         assert "sk-or-v1-bad-9999" not in json.dumps(body_fail)
     finally:
         get_settings.cache_clear()
+
+
+def test_market_sources_settings_validation_encryption_rbac_and_reset(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-market-123456")
+    get_settings.cache_clear()
+
+    try:
+        vault = VaultService(
+            master_key=VaultService.generate_master_key_hex(),
+            storage_dir=tmp_path / "vault",
+        )
+        db_path = tmp_path / "app.db"
+        app = create_app(vault=vault, db_path=db_path)
+        client = TestClient(app)
+
+        eval_headers = _login(client, "evaluador", "Evaluador2026!")
+        auditor_headers = _login(client, "auditor", "Auditor2026!")
+
+        # 1. Defaults neutros preservados
+        res_get = client.get("/api/v1/settings/openrouter", headers=auditor_headers)
+        assert res_get.status_code == 200
+        d = res_get.json()
+        assert d["market_region_mode"] == "global_default"
+        assert d["include_ve_portals"] is False
+        assert d["selected_ve_portals"] == []
+        assert d["custom_market_domains"] == []
+        assert d["import_markup_pct"] == 0.0
+        assert d["has_custom_market_override"] is False
+        assert "mercadolibre.com.ve" in d["ve_portal_presets"]
+
+        # 2. Validaciones de seguridad sobre dominios personalizados y markup
+        for bad_domain in (
+            "https://evil.com/admin",
+            "127.0.0.1",
+            "localhost",
+            "bad domain.com",
+            "secret.internal",
+        ):
+            bad_res = client.put(
+                "/api/v1/settings/openrouter",
+                headers=eval_headers,
+                json={"custom_market_domains": [bad_domain]},
+            )
+            assert bad_res.status_code == 400, f"Debió rechazar {bad_domain}"
+
+        assert (
+            client.put(
+                "/api/v1/settings/openrouter",
+                headers=eval_headers,
+                json={"import_markup_pct": 150.0},
+            ).status_code
+            == 400
+        )
+
+        # 3. Auditor bloqueado en escritura (403)
+        assert (
+            client.put(
+                "/api/v1/settings/openrouter",
+                headers=auditor_headers,
+                json={"market_region_mode": "venezuela_mix"},
+            ).status_code
+            == 403
+        )
+
+        # 4. Guardado válido cifrado AES-256-GCM en SQLite + normalización
+        put_res = client.put(
+            "/api/v1/settings/openrouter",
+            headers=eval_headers,
+            json={
+                "market_region_mode": "venezuela_mix",
+                "include_ve_portals": True,
+                "selected_ve_portals": ["mercadolibre.com.ve", "soytechno.com"],
+                "custom_market_domains": ["https://www.mayorista.com.ve/", "tienda-ti.com"],
+                "import_markup_pct": 12.5,
+            },
+        )
+        assert put_res.status_code == 200, put_res.text
+        updated = put_res.json()
+        assert updated["market_region_mode"] == "venezuela_mix"
+        assert updated["include_ve_portals"] is True
+        assert updated["selected_ve_portals"] == ["mercadolibre.com.ve", "soytechno.com"]
+        assert updated["custom_market_domains"] == ["mayorista.com.ve", "tienda-ti.com"]
+        assert updated["import_markup_pct"] == 12.5
+        assert updated["has_custom_market_override"] is True
+
+        raw_db_bytes = db_path.read_bytes()
+        assert b"mayorista.com.ve" not in raw_db_bytes
+
+        # 5. Reset solo de mercado mantiene intacta la configuración OpenRouter
+        rst_res = client.put(
+            "/api/v1/settings/openrouter",
+            headers=eval_headers,
+            json={"reset_market_defaults": True},
+        )
+        assert rst_res.status_code == 200
+        rst = rst_res.json()
+        assert rst["market_region_mode"] == "global_default"
+        assert rst["include_ve_portals"] is False
+        assert rst["custom_market_domains"] == []
+        assert rst["import_markup_pct"] == 0.0
+        assert rst["configured"] is True
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_market_search_default_unchanged_and_custom_portals_filter_bait_prices(
+    tmp_path: Path,
+) -> None:
+    from decimal import Decimal
+    from app.models.proposal import LineItem
+    from app.services.market_search import MarketPriceResearcher
+
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    seen_queries: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        q = request.url.params.get("q", "")
+        seen_queries.append(q)
+        if "site:" in q:
+            # Portal VE incluye anuncio gancho de $15 que debe filtrarse y oferta real $1,420
+            html = """
+            <html><body>
+              <a class="result__a" href="https://articulo.mercadolibre.com.ve/pc-bait">Workstation Ryzen 5 Inicial - $15.00</a>
+              <div class="result__snippet">Solo reserva inicial $15.00 USD</div>
+              <a class="result__a" href="https://soytechno.com/workstation-ryzen">Workstation Ryzen 5 - $1,420.00</a>
+              <div class="result__snippet">Disponible en Caracas por $1,420.00</div>
+            </body></html>
+            """
+            return httpx.Response(200, text=html)
+        html = """
+        <html><body>
+          <a class="result__a" href="https://amazon.com/pc1">Workstation Ryzen 5 - $1,300.00</a>
+          <div class="result__snippet">Precio retail $1,300.00 USD</div>
+        </body></html>
+        """
+        return httpx.Response(200, text=html)
+
+    item = LineItem(
+        item_name="Workstation Ryzen 5 7600",
+        specification="16GB DDR5 RTX 4060",
+        quantity=Decimal("1"),
+        unit_price=Decimal("1500.00"),
+    )
+
+    # A. Por defecto: 1 sola consulta global, idéntica al comportamiento base
+    default_researcher = MarketPriceResearcher(
+        vault=vault,
+        transport=httpx.MockTransport(_handler),
+        enable_live_web=True,
+    )
+    ref_default = await default_researcher.research_item(item)
+    assert len(seen_queries) == 1
+    assert "site:" not in seen_queries[0]
+    assert ref_default.market_reference_usd == Decimal("1300.00")
+
+    # B. Con portales VE + custom domain + markup 10%: consulta complementaria, filtra $15 y aplica 10%
+    seen_queries.clear()
+    ve_researcher = MarketPriceResearcher(
+        vault=vault,
+        transport=httpx.MockTransport(_handler),
+        enable_live_web=True,
+        market_region_mode="venezuela_mix",
+        include_ve_portals=True,
+        selected_ve_portals=["mercadolibre.com.ve"],
+        custom_market_domains=["soytechno.com"],
+        import_markup_pct=10.0,
+    )
+    ref_ve = await ve_researcher.research_item(item)
+    assert len(seen_queries) == 2
+    assert "site:mercadolibre.com.ve" in seen_queries[1]
+    assert "site:soytechno.com" in seen_queries[1]
+    # Mediana entre $1,300 y $1,420 = $1,360 (el gancho de $15 quedó descartado) * 1.10 = $1,496.00
+    assert ref_ve.market_reference_usd == Decimal("1496.00")
+    assert any("soytechno.com" in s.get("url", "") for s in ref_ve.sources)

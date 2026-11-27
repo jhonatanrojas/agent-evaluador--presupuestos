@@ -258,6 +258,11 @@ class MarketPriceResearcher:
         max_concurrency: int = 5,
         overprice_threshold: Decimal = Decimal("1.65"),
         cache_ttl_seconds: int = 86400,
+        market_region_mode: str = "global_default",
+        include_ve_portals: bool = False,
+        selected_ve_portals: list[str] | None = None,
+        custom_market_domains: list[str] | None = None,
+        import_markup_pct: float = 0.0,
     ) -> None:
         if not search_url.startswith("https://"):
             raise ValueError("search_url debe usar HTTPS.")
@@ -275,12 +280,51 @@ class MarketPriceResearcher:
         self._semaphore = asyncio.Semaphore(max(1, min(int(max_concurrency), 5)))
         self.overprice_threshold = overprice_threshold
         self.cache_ttl_seconds = max(60, int(cache_ttl_seconds))
+        self.market_region_mode = (market_region_mode or "global_default").strip().lower()
+        self.include_ve_portals = bool(include_ve_portals)
+        self.selected_ve_portals = [
+            str(d).strip().lower() for d in (selected_ve_portals or []) if str(d).strip()
+        ]
+        self.custom_market_domains = [
+            str(d).strip().lower() for d in (custom_market_domains or []) if str(d).strip()
+        ]
+        try:
+            self.import_markup_pct = round(max(0.0, min(100.0, float(import_markup_pct or 0.0))), 2)
+        except (TypeError, ValueError):
+            self.import_markup_pct = 0.0
         self._cache_index: dict[str, str] = {}
         self._memory_cache: dict[str, dict[str, Any]] = {}
         self._inflight: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
+    def _active_extra_domains(self) -> list[str]:
+        """Retorna dominios adicionales solo cuando el usuario configuró fuentes VE/personalizadas."""
+        if (
+            self.market_region_mode == "global_default"
+            and not self.include_ve_portals
+            and not self.custom_market_domains
+        ):
+            return []
+        domains: list[str] = []
+        if self.include_ve_portals or self.market_region_mode == "venezuela_mix":
+            ve_list = self.selected_ve_portals or [
+                "mercadolibre.com.ve",
+                "soytechno.com",
+                "ivoo.com",
+                "daka.com.ve",
+            ]
+            for d in ve_list:
+                if d not in domains:
+                    domains.append(d)
+        for d in self.custom_market_domains:
+            if d not in domains:
+                domains.append(d)
+        return domains[:14]
+
     def _cache_key(self, query: str) -> str:
         norm = normalize_market_query(query) or query.lower().strip()
+        extra = self._active_extra_domains()
+        if extra:
+            norm = f"{norm}|domains:{','.join(extra)}"
         return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
 
     def _is_cache_fresh(self, payload: dict[str, Any]) -> bool:
@@ -345,6 +389,13 @@ class MarketPriceResearcher:
             return None, None, None, []
 
         model_name = self.web_search_model
+        extra_domains = self._active_extra_domains()
+        domain_hint = (
+            f" Also prioritize valid listings from these reference portals when available "
+            f"(ignore obvious $1 bait ads): {', '.join(extra_domains)}."
+            if extra_domains
+            else ""
+        )
         payload: dict[str, Any] = {
             "model": model_name,
             "temperature": 0.0,
@@ -364,7 +415,7 @@ class MarketPriceResearcher:
                 },
                 {
                     "role": "user",
-                    "content": f"Current retail market price in USD for: {query}",
+                    "content": f"Current retail market price in USD for: {query}{domain_hint}",
                 },
             ],
         }
@@ -458,7 +509,11 @@ class MarketPriceResearcher:
         return med, min_p, max_p, sources
 
     async def _search_via_http_html(
-        self, query: str, timeout: float
+        self,
+        query: str,
+        timeout: float,
+        *,
+        min_price_floor: float = 15.0,
     ) -> tuple[Decimal | None, Decimal | None, Decimal | None, list[dict[str, Any]]]:
         headers = {
             "User-Agent": (
@@ -509,7 +564,7 @@ class MarketPriceResearcher:
             matched_prices: list[float] = []
             for m in _PRICE_RE.findall(f"{title} {snip}"):
                 val = float(m.replace(",", ""))
-                if 15.0 <= val <= 15000.0:
+                if min_price_floor <= val <= 15000.0:
                     prices.append(val)
                     matched_prices.append(val)
             entry: dict[str, Any] = {"title": title[:120], "url": href}
@@ -530,8 +585,16 @@ class MarketPriceResearcher:
         if not self.enable_live_web and self._transport is None:
             return None, None, None, []
 
+        extra_domains = self._active_extra_domains()
+
         async with self._semaphore:
             deadline = time.monotonic() + self.timeout_seconds
+            global_res: tuple[Decimal | None, Decimal | None, Decimal | None, list[dict[str, Any]]] = (
+                None,
+                None,
+                None,
+                [],
+            )
             try:
                 if (
                     self._transport is None
@@ -553,12 +616,71 @@ class MarketPriceResearcher:
                 rem = deadline - time.monotonic()
                 if rem >= 0.35 or self._transport is not None:
                     eff_timeout = max(0.2, rem) if self._transport is None else self.timeout_seconds
-                    return await asyncio.wait_for(
+                    global_res = await asyncio.wait_for(
                         self._search_via_http_html(query, timeout=eff_timeout),
                         timeout=eff_timeout,
                     )
+
+                # Sin overrides activos -> comportamiento 100 % idéntico al original
+                if not extra_domains:
+                    return global_res
+
+                # Consulta complementaria acotada en portales VE/personalizados configurados
+                rem_extra = deadline - time.monotonic()
+                if rem_extra < 0.25 and self._transport is None:
+                    return global_res
+
+                site_filter = " OR ".join(f"site:{d}" for d in extra_domains[:4])
+                portal_query = f"{query} ({site_filter})"
+                portal_timeout = max(0.2, rem_extra) if self._transport is None else self.timeout_seconds
+                g_med, g_min, g_max, g_sources = global_res
+                bait_floor = max(
+                    25.0, float(g_med) * 0.25 if g_med is not None else 25.0
+                )
+                try:
+                    p_med, p_min, p_max, p_sources = await asyncio.wait_for(
+                        self._search_via_http_html(
+                            portal_query,
+                            timeout=portal_timeout,
+                            min_price_floor=bait_floor,
+                        ),
+                        timeout=portal_timeout,
+                    )
+                except Exception:
+                    return global_res
+
+                combined_prices: list[float] = []
+                for src_list in (g_sources, p_sources):
+                    for s in src_list:
+                        if isinstance(s.get("price_usd"), (int, float)):
+                            p_val = float(s["price_usd"])
+                            if p_val >= bait_floor:
+                                combined_prices.append(p_val)
+                if not combined_prices:
+                    if p_med is not None and float(p_med) >= bait_floor:
+                        combined_prices.append(float(p_med))
+                    if g_med is not None:
+                        combined_prices.append(float(g_med))
+
+                merged_sources: list[dict[str, Any]] = []
+                seen_urls: set[str] = set()
+                for s in [*g_sources, *p_sources]:
+                    u = str(s.get("url") or "").strip()
+                    if u and u not in seen_urls:
+                        seen_urls.add(u)
+                        merged_sources.append(s)
+                    if len(merged_sources) >= 5:
+                        break
+
+                if not combined_prices:
+                    return g_med, g_min, g_max, merged_sources
+
+                eff_med = _q2(Decimal(str(round(median(combined_prices), 2))))
+                eff_min = _q2(Decimal(str(round(min(combined_prices), 2))))
+                eff_max = _q2(Decimal(str(round(max(combined_prices), 2))))
+                return eff_med, eff_min, eff_max, merged_sources
             except (asyncio.TimeoutError, httpx.TimeoutException, httpx.TransportError, Exception):
-                return None, None, None, []
+                return global_res if global_res[0] is not None else (None, None, None, [])
         return None, None, None, []
 
     def _build_query_for_item(self, item: LineItem, context_text: str) -> str:
@@ -669,6 +791,14 @@ class MarketPriceResearcher:
             if payload.get("max_usd") is not None
             else ref_val
         )
+
+        if self.import_markup_pct > 0 and ref_val is not None:
+            factor = Decimal("1") + (Decimal(str(self.import_markup_pct)) / Decimal("100"))
+            ref_val = _q2(ref_val * factor)
+            if min_val is not None:
+                min_val = _q2(min_val * factor)
+            if max_val is not None:
+                max_val = _q2(max_val * factor)
 
         raw_mode = str(payload.get("source_mode") or "fallback")
         if from_cache and raw_mode == "web_live":

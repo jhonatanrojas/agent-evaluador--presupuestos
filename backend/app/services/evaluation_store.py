@@ -26,6 +26,7 @@ from app.services.financial import FinancialNormalizer
 from app.services.ingestor import ALLOWED_EXTENSIONS, IngestionError, MultimodalIngestor
 from app.services.market_search import MarketPriceResearcher
 from app.services.openrouter_client import OpenRouterClient
+from app.services.openrouter_settings import resolve_effective_openrouter_config
 from app.services.ranker import ProposalRanker
 
 CARACAS_TZ = ZoneInfo("America/Caracas")
@@ -566,6 +567,7 @@ class EvaluationManager:
                 details={"completed": 0, "total": total},
             )
 
+            eff_cfg = resolve_effective_openrouter_config(self.db)
             auditor = DeterministicAuditor(openrouter_client=self.openrouter_client)
             market_researcher = MarketPriceResearcher(
                 vault=self.vault,
@@ -573,6 +575,11 @@ class EvaluationManager:
                 enable_live_web=job.enable_live_web,
                 timeout_seconds=4.5,
                 max_concurrency=5,
+                market_region_mode=str(eff_cfg.get("market_region_mode") or "global_default"),
+                include_ve_portals=bool(eff_cfg.get("include_ve_portals", False)),
+                selected_ve_portals=list(eff_cfg.get("selected_ve_portals") or []),
+                custom_market_domains=list(eff_cfg.get("custom_market_domains") or []),
+                import_markup_pct=float(eff_cfg.get("import_markup_pct") or 0.0),
             )
             ranker = ProposalRanker(
                 auditor=auditor,
