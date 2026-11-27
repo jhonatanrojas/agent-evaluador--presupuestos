@@ -408,6 +408,62 @@ class MultimodalIngestor:
 
         return list(await asyncio.gather(*(_worker(p) for p in files)))
 
+    async def _run_pdf_vision_ocr(
+        self,
+        raw_bytes: bytes,
+        base_report: InjectionReport,
+    ) -> tuple[str, InjectionReport, dict[str, Any], list[LineItem]]:
+        """Renderiza páginas de PDF a 200 DPI y extrae estructura mediante Visión LLM."""
+        assert self.openrouter_client is not None
+        page_texts: list[str] = []
+        line_items: list[LineItem] = []
+        meta: dict[str, Any] = {}
+        doc = fitz.open(stream=raw_bytes, filetype="pdf")
+        try:
+            for page_idx, page in enumerate(doc, start=1):
+                png_bytes = page.get_pixmap(dpi=200).tobytes("png")
+                vision_data = await self.openrouter_client.extract_vision_json(
+                    image_bytes=png_bytes,
+                    mime_type="image/png",
+                    system_prompt=_VISION_SYSTEM_PROMPT,
+                    user_prompt=_VISION_USER_PROMPT,
+                )
+                txt = str(vision_data.get("transcription", "")).strip()
+                if txt:
+                    page_texts.append(txt)
+                if page_idx == 1:
+                    meta["provider_name"] = _clean_str(vision_data.get("provider_name"))
+                    meta["provider_rif"] = _clean_str(vision_data.get("provider_rif"))
+                    meta["provider_city"] = _clean_str(vision_data.get("provider_city"))
+                    meta["reference_code"] = _clean_str(vision_data.get("reference_code"))
+                    meta["warranty"] = _clean_str(vision_data.get("warranty"))
+                    meta["payment_terms"] = _clean_str(vision_data.get("payment_terms"))
+                    meta["notes"] = _clean_str(vision_data.get("notes"))
+                    meta["declared_total"] = parse_decimal(vision_data.get("declared_total"))
+                    periph = _normalize_peripherals(vision_data.get("peripherals"))
+                    if periph:
+                        meta["peripherals"] = periph
+                line_items.extend(
+                    self._parse_vision_line_items(vision_data.get("line_items"))
+                )
+        finally:
+            doc.close()
+
+        combined_ocr = "\n\n".join(page_texts)
+        ocr_scan = self.shield.scan_text(
+            combined_ocr, location="pdf_escaneado_vision"
+        )
+        merged_report = self.shield.merge_reports(base_report, ocr_scan, combined_ocr)
+        return combined_ocr, merged_report, meta, line_items
+
+    @staticmethod
+    def _pdf_has_embedded_images(raw_bytes: bytes) -> bool:
+        doc = fitz.open(stream=raw_bytes, filetype="pdf")
+        try:
+            return any(bool(page.get_images(full=False)) for page in doc)
+        finally:
+            doc.close()
+
     async def _ingest_pdf(
         self,
         proposal_id: str,
@@ -443,46 +499,55 @@ class MultimodalIngestor:
             warranty = parsed["warranty"]
             payment_terms = parsed["payment_terms"]
             notes = parsed["notes"]
+
+            # PDF híbrido: tiene encabezado digital (>=80 chars) pero la tabla/cuerpo es imagen escaneada
+            if (
+                not line_items
+                and self._pdf_has_embedded_images(raw_bytes)
+                and self.openrouter_client
+                and self.openrouter_client.is_configured()
+            ):
+                combined_ocr, report, meta, vision_items = await self._run_pdf_vision_ocr(
+                    raw_bytes, report
+                )
+                if vision_items:
+                    line_items = vision_items
+                provider_name = provider_name or str(meta.get("provider_name") or "")
+                provider_rif = provider_rif or str(meta.get("provider_rif") or "")
+                provider_city = provider_city or str(meta.get("provider_city") or "")
+                reference_code = reference_code or str(meta.get("reference_code") or "")
+                warranty = warranty or str(meta.get("warranty") or "")
+                payment_terms = payment_terms or str(meta.get("payment_terms") or "")
+                notes = notes or str(meta.get("notes") or "")
+                if declared_total is None:
+                    declared_total = meta.get("declared_total")
+                if meta.get("peripherals"):
+                    extra_metadata["peripherals"] = meta["peripherals"]
+                if combined_ocr:
+                    merged_txt = "\n\n".join(
+                        part for part in (sanitized_text, combined_ocr) if part
+                    )
+                    report = report.model_copy(
+                        update={"sanitized_text": sanitize_text(merged_txt)}
+                    )
+                    sanitized_text = report.sanitized_text
+                vision_status = "completed"
         else:
             # PDF escaneado: renderizar en memoria a 200 DPI y enviar a OpenRouter Vision
             if self.openrouter_client and self.openrouter_client.is_configured():
-                page_texts: list[str] = []
-                doc = fitz.open(stream=raw_bytes, filetype="pdf")
-                try:
-                    for page_idx, page in enumerate(doc, start=1):
-                        png_bytes = page.get_pixmap(dpi=200).tobytes("png")
-                        vision_data = await self.openrouter_client.extract_vision_json(
-                            image_bytes=png_bytes,
-                            mime_type="image/png",
-                            system_prompt=_VISION_SYSTEM_PROMPT,
-                            user_prompt=_VISION_USER_PROMPT,
-                        )
-                        txt = str(vision_data.get("transcription", "")).strip()
-                        if txt:
-                            page_texts.append(txt)
-                        if page_idx == 1:
-                            provider_name = _clean_str(vision_data.get("provider_name"))
-                            provider_rif = _clean_str(vision_data.get("provider_rif"))
-                            provider_city = _clean_str(vision_data.get("provider_city"))
-                            reference_code = _clean_str(vision_data.get("reference_code"))
-                            warranty = _clean_str(vision_data.get("warranty"))
-                            payment_terms = _clean_str(vision_data.get("payment_terms"))
-                            notes = _clean_str(vision_data.get("notes"))
-                            declared_total = parse_decimal(vision_data.get("declared_total"))
-                            periph = _normalize_peripherals(vision_data.get("peripherals"))
-                            if periph:
-                                extra_metadata["peripherals"] = periph
-                        line_items.extend(
-                            self._parse_vision_line_items(vision_data.get("line_items"))
-                        )
-                finally:
-                    doc.close()
-
-                combined_ocr = "\n\n".join(page_texts)
-                ocr_scan = self.shield.scan_text(
-                    combined_ocr, location="pdf_escaneado_vision"
+                _, report, meta, line_items = await self._run_pdf_vision_ocr(
+                    raw_bytes, report
                 )
-                report = self.shield.merge_reports(report, ocr_scan, combined_ocr)
+                provider_name = str(meta.get("provider_name") or "")
+                provider_rif = str(meta.get("provider_rif") or "")
+                provider_city = str(meta.get("provider_city") or "")
+                reference_code = str(meta.get("reference_code") or "")
+                warranty = str(meta.get("warranty") or "")
+                payment_terms = str(meta.get("payment_terms") or "")
+                notes = str(meta.get("notes") or "")
+                declared_total = meta.get("declared_total")
+                if meta.get("peripherals"):
+                    extra_metadata["peripherals"] = meta["peripherals"]
                 sanitized_text = report.sanitized_text
                 vision_status = "completed"
             else:
@@ -568,7 +633,19 @@ class MultimodalIngestor:
                         joined = " ".join(cells).lower()
                         if "ítem" in joined or "item" in joined and "subtotal" in joined:
                             continue
-                        if "total general" in joined:
+                        if any(
+                            lbl in joined
+                            for lbl in (
+                                "total general",
+                                "total a pagar",
+                                "monto total",
+                                "gran total",
+                                "total neto",
+                                "total final",
+                                "total usd",
+                                "total (usd)",
+                            )
+                        ):
                             declared_total = parse_decimal(cells[-1])
                             continue
                         qty = parse_decimal(cells[-3])
@@ -594,7 +671,7 @@ class MultimodalIngestor:
 
         if declared_total is None:
             tot_match = re.search(
-                r"TOTAL\s+GENERAL\s*(?:\([^)]+\))?\s*\$?\s*([\d,]+\.\d{2})",
+                r"(?:TOTAL\s+GENERAL|TOTAL\s+A\s+PAGAR|MONTO\s+TOTAL|GRAN\s+TOTAL|TOTAL\s+NETO|TOTAL\s+FINAL|TOTAL\s+USD)\s*(?:\([^)]+\))?\s*\$?\s*([\d,]+\.\d{2})",
                 sanitized_text,
                 re.I,
             )
@@ -754,8 +831,31 @@ class MultimodalIngestor:
                     unit_label = str(ws_f.cell(row=r_idx, column=c_unit).value or "").strip()
                     row_joined = f"{item_txt} {spec_txt} {unit_label}".lower()
 
-                    if "total" in row_joined and not item_txt:
+                    item_low = item_txt.lower().strip()
+                    is_total_row = (
+                        ("total" in row_joined and not item_txt)
+                        or item_low
+                        in {
+                            "total",
+                            "total general",
+                            "total general (usd)",
+                            "total a pagar",
+                            "monto total",
+                            "gran total",
+                            "total neto",
+                            "total usd",
+                        }
+                        or item_low.startswith("total general")
+                        or item_low.startswith("total a pagar")
+                        or item_low.startswith("monto total")
+                    )
+                    if is_total_row:
                         dec_tot, comp_tot, _ = cell_evaluated(r_idx, c_sub)
+                        if dec_tot is None and comp_tot is None:
+                            for scan_c in range(c_unit, ws_f.max_column + 1):
+                                dt, ct, _ = cell_evaluated(r_idx, scan_c)
+                                if dt is not None or ct is not None:
+                                    dec_tot, comp_tot = dt, ct
                         declared_total = dec_tot if dec_tot is not None else comp_tot
                         break
 

@@ -79,5 +79,5 @@ def test_readme_has_six_mandatory_gitlab_sections() -> None:
     ]
     positions = [readme.index(h) for h in required_headings]
     assert positions == sorted(positions)
-    for participant in ("Anyelser Perez", "Jhonatan Rojas", "Johandry Rojas"):
+    for participant in ("Jhonatan Rojas", "Johandry Rojas"):
         assert participant in readme

@@ -256,7 +256,15 @@ _TOOL_AGENT_SYSTEM_PROMPT = (
     "Dispones de herramientas deterministas exactas (Python Decimal, reglas físicas de hardware/energía, "
     "referencias de mercado y normalizador financiero TCO BCV). "
     "Si necesitas inspeccionar compatibilidad técnica, precios de mercado o recargos ocultos TCO BCV, "
-    "invoca las herramientas disponibles mediante tool_calls. "
+    "invoca las herramientas disponibles mediante tool_calls.\n"
+    "REGLAS ESTRICTAS ANTI-FALSOS-POSITIVOS:\n"
+    "- NO reportes en 'issues' notas comerciales estándar de pago en bolívares a tasa BCV (ej. '+4% gestión cambiaria'), "
+    "esquemas de anticipo/entrega (50/50, 40/60) ni periféricos o software libre cotizados en $0 por estar embebidos en la estación.\n"
+    "- NO reportes sobreprecio si search_web_market_prices devuelve flagged_overprice=false (la brecha menor a +65% en estación completa con monitor/UPS es válida).\n"
+    "- NO marques como obsoleto hardware vigente (Intel Core 12ª–14ª gen, AMD Ryzen 5000–9000, NVIDIA RTX 3000/4000/5000, Radeon RX 7000).\n"
+    "- Reporta en 'issues' ÚNICAMENTE defectos reales comprobables con cita textual: incompatibilidad física/eléctrica, "
+    "equipos realmente obsoletos o usados (Xeon E3/E5, X99, DDR3, refurbished), software trial que pasa a cobrarse, "
+    "garantía válida solo en el exterior o recargos de flete >= 35%.\n"
     "Cuando tengas evidencia suficiente, responde únicamente con un JSON válido con el formato:\n"
     '{"reasoning": "síntesis breve de recargos/compatibilidad", '
     '"issues": [{"code": "hardware_incompatibility|abusive_cost_or_terms|obsolete_or_refurbished", '

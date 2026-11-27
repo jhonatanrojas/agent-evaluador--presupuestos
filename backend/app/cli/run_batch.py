@@ -65,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Habilita verificación cruzada adicional con OpenRouter.",
     )
     parser.add_argument(
+        "--llm-rerank",
+        action="store_true",
+        help="Habilita re-ranking semántico con OpenRouter únicamente sobre las propuestas válidas.",
+    )
+    parser.add_argument(
         "--bcv-rate",
         type=str,
         default=None,
@@ -120,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         openrouter_client=active_client,
         enable_live_web=args.live_web,
         use_llm_crosscheck=args.llm_crosscheck,
+        use_llm_rerank=args.llm_rerank,
         max_concurrency=args.concurrency,
         bcv_rate_usd_ves=bcv_rate,
     )

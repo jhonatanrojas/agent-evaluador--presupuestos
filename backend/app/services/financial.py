@@ -71,7 +71,10 @@ async def fetch_live_bcv_rate(
     }
 
 _SHIPPING_PCT_RE = re.compile(
-    r"(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,60}?recargo\s+(?:del\s+)?(\d{1,3}(?:\.\d+)?)\s*%",
+    r"(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,60}?"
+    r"(?:recargo|cargo|adicional|equivalente(?:\s+al)?|costo\s+extra)[^.\n]{0,25}?(\d{1,3}(?:\.\d+)?)\s*%|"
+    r"(\d{1,3}(?:\.\d+)?)\s*%\s*(?:adicional|de\s+(?:recargo|flete|env[ií]o|traslado))"
+    r"(?:\s*(?:por|sobre|de)\s+(?:env[ií]o|flete|traslado|factura))?",
     re.I,
 )
 _NO_SHIPPING_RE = re.compile(
@@ -202,7 +205,7 @@ class FinancialNormalizer:
 
         pct_match = _SHIPPING_PCT_RE.search(full_notes)
         if pct_match and base_for_surcharge > Decimal("0"):
-            pct = Decimal(pct_match.group(1))
+            pct = Decimal(pct_match.group(1) or pct_match.group(2))
             surcharge = _q2(base_for_surcharge * (pct / Decimal("100")))
             hidden_surcharges_usd += surcharge
             steps.append(

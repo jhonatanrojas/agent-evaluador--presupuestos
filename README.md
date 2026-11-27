@@ -1,8 +1,6 @@
 # propuesta_servicios
 
 ## Participantes
-
-- Anyelser Perez
 - Jhonatan Rojas
 - Johandry Rojas
 

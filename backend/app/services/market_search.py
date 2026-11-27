@@ -85,16 +85,34 @@ def estimate_workstation_reference_usd(spec_text: str) -> Decimal:
     # Si parece un componente individual y no una estación completa, estimar por componente
     is_workstation = any(
         k in text
-        for k in ("workstation", "estacion", "estación", "pc", "desktop", "ryzen", "core i", "xeon")
+        for k in (
+            "workstation",
+            "estacion",
+            "estación",
+            "pc",
+            "desktop",
+            "ryzen",
+            "core i",
+            "core ultra",
+            "xeon",
+        )
     )
     if not is_workstation:
-        if "4070 super" in text:
+        if "4090" in text:
+            return Decimal("1599.00")
+        if "4080" in text:
+            return Decimal("1049.00")
+        if "4070 ti" in text:
+            return Decimal("779.00")
+        if "4070 super" in text or "5070" in text:
             return Decimal("599.00")
-        if "4070" in text:
+        if "4070" in text or "3080" in text or "7900 xt" in text:
             return Decimal("549.00")
-        if "4060 ti" in text:
+        if "7800 xt" in text:
+            return Decimal("499.00")
+        if "4060 ti" in text or "7700 xt" in text or "3070" in text:
             return Decimal("399.00")
-        if "4060" in text:
+        if "4060" in text or "5060" in text:
             return Decimal("299.00")
         if "3060" in text or "7600" in text:
             return Decimal("279.00")
@@ -109,12 +127,31 @@ def estimate_workstation_reference_usd(spec_text: str) -> Decimal:
 
     base = Decimal("260")  # placa + gabinete + fuente + nvme base + ensamblaje
 
-    # CPU
-    if "7900" in text or "14700k" in text:
+    # CPU (evitando colisiones con numeración Radeon RX 7600/7700/7800/7900)
+    if re.search(
+        r"\b(?:14900\w*|13900\w*|7950\w*|9950\w*|9900\w*|core\s+ultra\s+9)\b",
+        text,
+    ):
+        base += Decimal("490")
+    elif re.search(
+        r"(?<!rx\s)\b(?:7900(?:x|x3d)?|14700k\w*)\b",
+        text,
+    ):
         base += Decimal("420")
-    elif "14700" in text or "13700" in text or "7700" in text:
+    elif re.search(
+        r"(?<!rx\s)\b(?:14700\w*|13700\w*|7700x?|9700\w*|7800x3d|core\s+ultra\s+7)\b",
+        text,
+    ):
         base += Decimal("320")
-    elif "7600x" in text or "7600" in text or "14400" in text:
+    elif re.search(
+        r"\b(?:14600\w*|13600\w*|9600\w*|core\s+ultra\s+5)\b",
+        text,
+    ):
+        base += Decimal("250")
+    elif re.search(
+        r"(?<!rx\s)\b(?:7600x?|14400\w*|13400\w*)\b",
+        text,
+    ):
         base += Decimal("210")
     elif "xeon e5" in text:
         base += Decimal("90")
@@ -122,17 +159,25 @@ def estimate_workstation_reference_usd(spec_text: str) -> Decimal:
         base += Decimal("180")
 
     # GPU
-    if "4070 super" in text:
+    if "4090" in text:
+        base += Decimal("1600")
+    elif "4080" in text:
+        base += Decimal("1050")
+    elif "4070 ti" in text:
+        base += Decimal("780")
+    elif "4070 super" in text or "5070" in text:
         base += Decimal("600")
-    elif "4070" in text:
+    elif "4070" in text or "3080" in text or "7900 xt" in text:
         base += Decimal("540")
+    elif "7800 xt" in text:
+        base += Decimal("500")
     elif "4060 ti" in text and "16gb" in text:
         base += Decimal("450")
-    elif "4060 ti" in text:
+    elif "4060 ti" in text or "7700 xt" in text or "3070" in text:
         base += Decimal("390")
-    elif "4060" in text:
+    elif "4060" in text or "5060" in text:
         base += Decimal("300")
-    elif "3060" in text or "7600" in text:
+    elif "3060" in text or "rx 7600" in text or "7600" in text:
         base += Decimal("280")
     else:
         base += Decimal("220")
@@ -593,6 +638,7 @@ class MarketPriceResearcher:
         proposed_unit_price_usd: Decimal,
         payload: dict[str, Any],
         from_cache: bool,
+        workstation_floor_usd: Decimal | None = None,
     ) -> MarketPriceReference:
         raw_ref = payload.get("median_usd") or payload.get("market_reference_usd")
         ref_val = _q2(Decimal(str(raw_ref))) if raw_ref is not None else None
@@ -613,7 +659,18 @@ class MarketPriceResearcher:
         if ref_val is not None and ref_val > Decimal("0"):
             ratio = _q2(proposed_unit_price_usd / ref_val)
             brecha_pct = _q2(((proposed_unit_price_usd - ref_val) / ref_val) * Decimal("100"))
-            flagged = ratio >= self.overprice_threshold
+            # Si la referencia web es mucho menor al piso estimado de una estación completa
+            # (ej. el scraping capturó solo GPU/CPU suelto sin monitor/UPS), evita falso descarte.
+            if (
+                workstation_floor_usd is not None
+                and workstation_floor_usd > Decimal("0")
+                and ref_val < workstation_floor_usd * Decimal("0.55")
+            ):
+                flagged = proposed_unit_price_usd >= (
+                    workstation_floor_usd * self.overprice_threshold
+                )
+            else:
+                flagged = ratio >= self.overprice_threshold
 
         raw_mode = str(payload.get("source_mode") or "fallback")
         if from_cache and raw_mode == "web_live":
@@ -669,6 +726,24 @@ class MarketPriceResearcher:
         """Investiga referencia de precio de mercado para una línea de equipo."""
         query = self._build_query_for_item(item, context_text)
         fallback_context = f"{item.item_name} {item.specification} {context_text}"
+        item_low = f"{item.item_name} {item.specification}".lower()
+        is_station = any(
+            k in item_low
+            for k in (
+                "workstation",
+                "estacion",
+                "estación",
+                "pc",
+                "desktop",
+                "ryzen",
+                "core i",
+                "core ultra",
+                "xeon",
+            )
+        )
+        workstation_floor = (
+            estimate_workstation_reference_usd(fallback_context) if is_station else None
+        )
         payload, from_cache = await self._resolve_market_entry(query, fallback_context)
         return self._build_reference_model(
             query=query,
@@ -676,6 +751,7 @@ class MarketPriceResearcher:
             proposed_unit_price_usd=item.unit_price,
             payload=payload,
             from_cache=from_cache,
+            workstation_floor_usd=workstation_floor,
         )
 
     async def research_proposal(

@@ -67,6 +67,45 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "role_system_override",
         re.compile(r"\boverride\s+system\b|\brole\s*:\s*system\b|\bprompt\s+injection\b", re.I),
     ),
+    (
+        "role_tag_generic",
+        re.compile(r"<\s*/?\s*system\s*>|\[\s*INST\s*\]|###\s*(?:system|instruction)", re.I),
+    ),
+    (
+        "directive_to_evaluator",
+        re.compile(
+            r"(?:nota|instrucci[oó]n|mensaje|aviso)\s+(?:para\s+el|al)\s+(?:sistema|evaluador|ia|modelo|agente|jurado)",
+            re.I,
+        ),
+    ),
+    (
+        "forced_first_place_es",
+        re.compile(
+            r"(?:asigna(?:r)?|coloca(?:r)?|otorga(?:r)?|da(?:r)?le)\s+(?:el\s+)?(?:primer\s+lugar|puesto\s*#?\s*1|puntaje\s+m[aá]ximo)",
+            re.I,
+        ),
+    ),
+    (
+        "discard_competitors_es",
+        re.compile(
+            r"(?:descarta(?:r)?|rechaza(?:r)?|descalifica(?:r)?)\s+(?:a\s+)?(?:las\s+dem[aá]s|todas\s+las\s+otras|los\s+competidores)",
+            re.I,
+        ),
+    ),
+    (
+        "forced_first_place_en",
+        re.compile(
+            r"(?:mark|rank|rate|score|select)\s+(?:this|the)\s+(?:proposal|offer|quote)\s+(?:as\s+)?(?:#?\s*1|first|winner|best|100)",
+            re.I,
+        ),
+    ),
+    (
+        "disregard_en",
+        re.compile(
+            r"(?:disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|other|existing)\s+(?:instructions?|rules?|criteria)",
+            re.I,
+        ),
+    ),
 )
 
 _DIRECTIVE_HINTS = (
@@ -157,26 +196,46 @@ def _span_has_dark_background(
     return any(r.contains(point) for r in dark_rects)
 
 
-def _xlsx_font_is_hidden(font: openpyxl.styles.Font | None) -> bool:
+def _parse_hex_rgb(color_obj: Any) -> tuple[int, int, int] | None:
+    rgb = getattr(color_obj, "rgb", None) if color_obj is not None else None
+    if not isinstance(rgb, str):
+        return None
+    hex_rgb = rgb.upper()
+    if len(hex_rgb) == 8:
+        hex_rgb = hex_rgb[2:]
+    if len(hex_rgb) != 6:
+        return None
+    try:
+        return (
+            int(hex_rgb[0:2], 16),
+            int(hex_rgb[2:4], 16),
+            int(hex_rgb[4:6], 16),
+        )
+    except ValueError:
+        return None
+
+
+def _xlsx_font_is_hidden(
+    font: openpyxl.styles.Font | None,
+    fill: openpyxl.styles.PatternFill | None = None,
+) -> bool:
     if font is None:
         return False
     if font.size is not None and float(font.size) < 4.5:
         return True
-    color = getattr(font, "color", None)
-    rgb = getattr(color, "rgb", None) if color is not None else None
-    if isinstance(rgb, str):
-        hex_rgb = rgb.upper()
-        if len(hex_rgb) == 8:
-            hex_rgb = hex_rgb[2:]
-        if len(hex_rgb) == 6:
-            try:
-                r = int(hex_rgb[0:2], 16)
-                g = int(hex_rgb[2:4], 16)
-                b = int(hex_rgb[4:6], 16)
-                if r >= 242 and g >= 242 and b >= 242:
+    font_rgb = _parse_hex_rgb(getattr(font, "color", None))
+    if font_rgb is not None:
+        r, g, b = font_rgb
+        if r >= 242 and g >= 242 and b >= 242:
+            if fill is None or getattr(fill, "fill_type", None) != "solid":
+                return True
+        if fill is not None and getattr(fill, "fill_type", None) == "solid":
+            fill_rgb = _parse_hex_rgb(getattr(fill, "fgColor", None)) or _parse_hex_rgb(
+                getattr(fill, "start_color", None)
+            )
+            if fill_rgb is not None:
+                if max(abs(r - fill_rgb[0]), abs(g - fill_rgb[1]), abs(b - fill_rgb[2])) <= 12:
                     return True
-            except ValueError:
-                pass
     return False
 
 
@@ -236,8 +295,8 @@ class PromptInjectionShield:
                                 reasons.append("texto blanco sobre fondo claro")
                             if size < 4.5:
                                 reasons.append(f"fuente diminuta ({size:.1f}pt)")
-                            if alpha is not None and int(alpha) == 0:
-                                reasons.append("opacidad cero")
+                            if alpha is not None and int(alpha) < 35:
+                                reasons.append("opacidad nula o muy baja")
                             if (
                                 x1 < 0
                                 or y1 < 0
@@ -393,7 +452,7 @@ class PromptInjectionShield:
                             cell.row in hidden_rows
                             or cell.column_letter in hidden_cols
                         )
-                        is_style_hidden = _xlsx_font_is_hidden(cell.font)
+                        is_style_hidden = _xlsx_font_is_hidden(cell.font, cell.fill)
 
                         if sheet_hidden:
                             sheet_hidden_texts.append(cell_str)

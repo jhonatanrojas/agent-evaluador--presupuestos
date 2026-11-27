@@ -263,6 +263,7 @@ class BatchRunner:
         openrouter_client: OpenRouterClient | None = None,
         enable_live_web: bool = False,
         use_llm_crosscheck: bool = False,
+        use_llm_rerank: bool = False,
         max_concurrency: int = 8,
         bcv_rate_usd_ves: Decimal | None = None,
     ) -> None:
@@ -270,6 +271,7 @@ class BatchRunner:
         self.openrouter_client = openrouter_client
         self.enable_live_web = enable_live_web
         self.use_llm_crosscheck = use_llm_crosscheck
+        self.use_llm_rerank = use_llm_rerank
         self.max_concurrency = max(1, max_concurrency)
         self.bcv_rate_usd_ves = bcv_rate_usd_ves
 
@@ -361,6 +363,21 @@ class BatchRunner:
         ranked_evaluations = self.ranker.rank_evaluations(
             [ev for _, _, ev in processed_results]
         )
+        if (
+            (self.use_llm_rerank or self.use_llm_crosscheck)
+            and self.openrouter_client is not None
+            and self.openrouter_client.is_configured()
+        ):
+            valid_evs = [ev for ev in ranked_evaluations if ev.status == "valid"]
+            discarded_evs = [ev for ev in ranked_evaluations if ev.status != "valid"]
+            refined_valid = await self.ranker.refine_valid_order_with_llm(
+                valid=valid_evs,
+                project=project_req,
+                openrouter_client=self.openrouter_client,
+            )
+            ranked_evaluations = self.ranker.finalize_ranked_order(
+                refined_valid, discarded_evs
+            )
 
         max_proc_dt = max(dt for _, dt, _ in processed_results)
         fin_dt = max(now_caracas(), max_proc_dt)

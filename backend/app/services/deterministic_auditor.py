@@ -24,10 +24,15 @@ _TOLERANCE = Decimal("0.02")
 _REFURBISHED_PATTERNS = (
     re.compile(r"\brefurbished\b", re.I),
     re.compile(r"\breacondicionad[oa]s?\b", re.I),
+    re.compile(r"\bremanufacturad[oa]s?\b", re.I),
     re.compile(r"\breciclad[oa]s?\b", re.I),
     re.compile(r"\bseminuev[oa]s?\b", re.I),
+    re.compile(r"\bopen\s*box\b", re.I),
+    re.compile(r"\bde\s+exhibici[oó]n\b", re.I),
+    re.compile(r"(?<!no\s)\bdescontinuad[oa]s?\b", re.I),
     re.compile(r"\bsegunda\s+mano\b", re.I),
     re.compile(r"\bequipos?\s+usad[oa]s?\b", re.I),
+    re.compile(r"\busad[oa]s?\s+en\s+buen\s+estado\b", re.I),
     re.compile(r"\bcondici[oó]n:\s*usad[oa]\b", re.I),
     re.compile(r"\bgrados?\s*b\b", re.I),
     re.compile(r"\bex-?miner[ií]a\b", re.I),
@@ -37,10 +42,24 @@ _OBSOLETE_PATTERNS = (
     (re.compile(r"\bxeon\s+e[35][-\s]?\d+", re.I), "Procesador Intel Xeon serie E3/E5 obsoleto"),
     (re.compile(r"\bx99\b|\bx79\b|\blga\s*2011\b", re.I), "Plataforma X79/X99 LGA2011 descontinuada"),
     (re.compile(r"arquitectura\s+201[0-8]\b", re.I), "Arquitectura de generación antigua (pre-2019)"),
-    (re.compile(r"\bcore\s+i[357]-[2-9]\d{3}\b", re.I), "Procesador Intel Core de generación obsoleta"),
+    (re.compile(r"\bcore\s+i[3579]-[2-9]\d{3}\w*\b", re.I), "Procesador Intel Core de generación obsoleta"),
+    (re.compile(r"\bcore\s+i3-1[01]\d{3}\w*\b", re.I), "Procesador Intel Core i3 de generación obsoleta"),
+    (re.compile(r"\bryzen\s+[357]\s+[12]\d{3}\w*\b", re.I), "Procesador AMD Ryzen de generación obsoleta (1ra/2da Gen)"),
+    (re.compile(r"\bryzen\s+3\s+3\d{3}\w*\b", re.I), "Procesador AMD Ryzen 3 antiguo insuficiente"),
     (re.compile(r"\bceleron\b|\bpentium\b|\bfx-\d{4}\b", re.I), "Procesador de gama baja/obsoleta"),
     (re.compile(r"\bddr3\b", re.I), "Memoria RAM DDR3 obsoleta"),
-    (re.compile(r"\bgt\s*(?:710|730|1030)\b|\bgtx\s*(?:750|950|1050)\b", re.I), "GPU obsoleta insuficiente para 3D/video"),
+    (
+        re.compile(r"\bgt\s*(?:710|730|1030)\b|\bgtx\s*(?:750|950|960|970|980|1050|1060|1070|1080|1650)\b", re.I),
+        "GPU obsoleta insuficiente para 3D/video",
+    ),
+    (
+        re.compile(r"\brx\s*(?:470|480|570|580|590)\b", re.I),
+        "GPU Radeon RX serie 400/500 obsoleta o de minería",
+    ),
+    (
+        re.compile(r"sin\s+(?:gpu|tarjeta\s+gr[áa]fica)\s+dedicada|solo\s+gr[áa]ficos?\s+integrados?", re.I),
+        "Sin GPU dedicada para diseño 3D y edición de video",
+    ),
 )
 
 _FOREIGN_WARRANTY_RE = re.compile(
@@ -54,12 +73,16 @@ _FOREIGN_LOCATION_RE = re.compile(
     re.I,
 )
 _TRIAL_SW_RE = re.compile(
-    r"(?:evaluaci[oó]n|trial|prueba)[^.\n]{0,100}(?:vencer|licencia|compra|\$\s*\d+)|"
-    r"lic\.?\s*anual\s*:\s*\$\s*[1-9]\d*",
+    r"(?:evaluaci[oó]n|trial|prueba|temporal)[^.\n]{0,100}(?:vencer|caduca|licencia|compra|cobrarse|\$\s*[1-9]\d*)|"
+    r"(?:pasa\s+a\s+cobrarse|caduca\s+a\s+los\s+\d+\s+d[ií]as)|"
+    r"lic\.?\s*anual\s*:\s*\$\s*[1-9]\d*|"
+    r"suscripci[oó]n\s+(?:mensual|anual)\s+(?:de\s+)?\$\s*[1-9]\d*",
     re.I,
 )
 _EXCESSIVE_SHIPPING_PCT_RE = re.compile(
-    r"(?:env[ií]o|flete|traslado)[^.\n]{0,60}recargo\s+(?:del\s+)?(\d{1,3}(?:\.\d+)?)\s*%",
+    r"(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,60}?"
+    r"(?:recargo|cargo|adicional|equivalente(?:\s+al)?|costo\s+extra)[^.\n]{0,25}?(\d{1,3}(?:\.\d+)?)\s*%|"
+    r"(\d{1,3}(?:\.\d+)?)\s*%\s*(?:adicional|de\s+(?:recargo|flete|env[ií]o|traslado))",
     re.I,
 )
 
@@ -76,22 +99,56 @@ def _full_proposal_text(proposal: IngestedProposal) -> str:
 
 def _estimate_cpu_tdp(text: str) -> int:
     low = text.lower()
+    if "14900k" in low or "13900k" in low:
+        return 253
+    if "14900" in low or "13900" in low:
+        return 219
     if "14700k" in low or "13700k" in low:
         return 190
+    if "7950" in low or "9950" in low:
+        return 170
     if "xeon e5" in low:
         return 135
-    if "14700" in low or "13700" in low:
+    if "14700" in low or "13700" in low or "core ultra 9" in low:
         return 140
-    if "7900" in low or "7700x" in low or "7600x" in low:
+    if (
+        "7900" in low
+        or "9900" in low
+        or "7700x" in low
+        or "7600x" in low
+        or "14600" in low
+        or "13600" in low
+        or "core ultra 7" in low
+    ):
         return 105
-    if "7700" in low or "7600" in low or "14400" in low:
+    if (
+        "7700" in low
+        or "7600" in low
+        or "9700" in low
+        or "9600" in low
+        or "14400" in low
+        or "13400" in low
+        or "core ultra 5" in low
+    ):
         return 65
     return 95
 
 
 def _estimate_gpu_tdp(text: str) -> int:
     low = text.lower()
-    if "4070 super" in low:
+    if "4090" in low:
+        return 450
+    if "4080" in low:
+        return 320
+    if "7900 xt" in low:
+        return 300
+    if "4070 ti" in low or "3080" in low:
+        return 285
+    if "7800 xt" in low:
+        return 263
+    if "7700 xt" in low:
+        return 245
+    if "4070 super" in low or "5070" in low or "3070" in low:
         return 220
     if "4070" in low:
         return 200
@@ -99,7 +156,7 @@ def _estimate_gpu_tdp(text: str) -> int:
         return 165
     if "3060" in low or "rx 7600" in low:
         return 170
-    if "4060" in low:
+    if "4060" in low or "5060" in low:
         return 115
     return 150
 
@@ -199,15 +256,15 @@ class DeterministicAuditor:
         teacher_count = 0
         for item in proposal.line_items:
             nm = item.item_name.lower()
-            if "estudiant" in nm:
+            if any(k in nm for k in ("estudiant", "alumno", "aprendiz")):
                 student_count += int(item.quantity)
-            elif "docent" in nm or "profesor" in nm:
+            elif any(k in nm for k in ("docent", "profesor", "instructor", "maestr")):
                 teacher_count += int(item.quantity)
 
         if student_count == 0:
             for pat in (
-                r"estudiantes?\s*\(\s*(\d+)\s*x?\s*\)",
-                r"(\d+)\s*(?:pcs?|computadoras?|equipos?|estaciones?)\s*(?:para\s+)?estudiantes?",
+                r"(?:estudiantes?|alumnos?|aprendices)\s*\(\s*(\d+)\s*x?\s*\)",
+                r"(\d+)\s*(?:pcs?|computadoras?|equipos?|estaciones?)\s*(?:para\s+)?(?:estudiantes?|alumnos?|aprendices)",
             ):
                 m = re.search(pat, low)
                 if m:
@@ -216,8 +273,8 @@ class DeterministicAuditor:
 
         if teacher_count == 0:
             for pat in (
-                r"docentes?\s*\(\s*(\d+)\s*x?\s*\)",
-                r"(\d+)\s*(?:pc|computadora|equipo|estaci[oó]n)\s*(?:para\s+)?docente",
+                r"(?:docentes?|profesores?|instructores?)\s*\(\s*(\d+)\s*x?\s*\)",
+                r"(\d+)\s*(?:pc|computadora|equipo|estaci[oó]n)\s*(?:para\s+)?(?:docente|profesor|instructor)",
             ):
                 m = re.search(pat, low)
                 if m:
@@ -261,8 +318,45 @@ class DeterministicAuditor:
             or _classify_protection(full_text) != "unknown"
         )
         has_installation = not bool(
-            re.search(r"no\s+incluye\s+instalaci[oó]n|sin\s+instalaci[oó]n", low)
-        ) and bool(re.search(r"instalaci[oó]n|\binst\b|puesta\s+en\s+marcha", low))
+            re.search(
+                r"no\s+incluye\s+instalaci[oó]n|sin\s+instalaci[oó]n|retiro\s+en\s+tienda",
+                low,
+            )
+        ) and bool(
+            re.search(
+                r"instalaci[oó]n|\binst\b|puesta\s+en\s+marcha|montaje|"
+                r"entrega\s+y\s+configuraci[oó]n|configuraci[oó]n\s+en\s+sitio",
+                low,
+            )
+        )
+
+        # Verificar si alguna línea dedicada únicamente a periféricos/protección trae cantidad insuficiente
+        total_req = req_students + req_teacher
+        insufficient_periph_items: list[str] = []
+        for item in proposal.line_items:
+            nm = item.item_name.lower()
+            spec = item.specification.lower()
+            if any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "workstation")):
+                continue
+            combined_item = f"{nm} {spec}"
+            if re.search(
+                rf"\b(?:por\s+puesto|cada|kit|lote|combo|incluid[oa]|para\s+(?:los|las)\s+\d+|{total_req})\b",
+                combined_item,
+            ):
+                continue
+            if 0 < int(item.quantity) < total_req:
+                if "monitor" in nm:
+                    has_monitors = False
+                    insufficient_periph_items.append(f"Monitores insuficientes ({int(item.quantity)}/{total_req})")
+                elif "teclado" in nm:
+                    has_keyboards = False
+                    insufficient_periph_items.append(f"Teclados insuficientes ({int(item.quantity)}/{total_req})")
+                elif "ratón" in nm or "raton" in nm or "mouse" in nm:
+                    has_mice = False
+                    insufficient_periph_items.append(f"Ratones insuficientes ({int(item.quantity)}/{total_req})")
+                elif any(k in nm for k in ("ups", "avr", "regulador", "protector", "supresor")):
+                    has_protection = False
+                    insufficient_periph_items.append(f"Protectores/UPS insuficientes ({int(item.quantity)}/{total_req})")
 
         missing: list[str] = []
         if student_count < req_students:
@@ -274,15 +368,18 @@ class DeterministicAuditor:
                 f"Estación docente faltante ({teacher_count}/{req_teacher})"
             )
         if not has_monitors:
-            missing.append("Monitores no especificados")
+            missing.append("Monitores no especificados o insuficientes")
         if not has_keyboards:
-            missing.append("Teclados no especificados")
+            missing.append("Teclados no especificados o insuficientes")
         if not has_mice:
-            missing.append("Ratones no especificados")
+            missing.append("Ratones no especificados o insuficientes")
         if not has_protection:
-            missing.append("Protección eléctrica (UPS/AVR) no especificada")
+            missing.append("Protección eléctrica (UPS/AVR) no especificada o insuficiente")
         if not has_installation:
             missing.append("Instalación / puesta en marcha en sitio no incluida")
+        for extra_msg in insufficient_periph_items:
+            if extra_msg not in missing:
+                missing.append(extra_msg)
 
         return ScopeCheckResult(
             passed=len(missing) == 0,
@@ -306,22 +403,41 @@ class DeterministicAuditor:
         is_am4_cpu = bool(
             re.search(r"ryzen\s+[3579]\s+[12345]\d{3}|socket\s+am4", low)
         )
-        is_lga1700_cpu = bool(re.search(r"core\s+i[3579]-1[234]\d{3}", low))
-        is_lga1200_cpu = bool(re.search(r"core\s+i[3579]-1[01]\d{3}", low))
-        is_lga1851_cpu = bool(re.search(r"core\s+ultra\s+2\d{2}", low))
+        is_lga1700_cpu = bool(
+            re.search(r"core\s+i[3579]-1[234]\d{3}|lga\s*1700", low)
+        )
+        is_lga1200_cpu = bool(
+            re.search(r"core\s+i[3579]-1[01]\d{3}|lga\s*1200", low)
+        )
+        is_lga1851_cpu = bool(
+            re.search(r"core\s+ultra\s+(?:[579]\s*)?2\d{2}|lga\s*1851", low)
+        )
 
         has_am4_board = bool(
             re.search(r"\b(?:a320|a520|b450|b550|x570)\w*\b|socket\s+am4", low)
         )
         has_am5_board = bool(
-            re.search(r"\b(?:a620|b650|x670|b850|x870)\w*\b", low)
+            re.search(r"\b(?:a620|b650|x670|b850|x870)\w*\b|socket\s+am5", low)
         )
-        has_ddr4_ram = bool(re.search(r"\bddr4\b", low)) and not bool(
-            re.search(r"\((?:ddr4)\)", low)
+        has_lga1200_board = bool(
+            re.search(
+                r"\b(?:h410|b460|h470|z490|h510|b560|h570|z590)[-\w]*\b|lga\s*1200",
+                low,
+            )
         )
-        # Detectar explícitamente RAM DDR4 vs placa DDR4
+        has_lga1700_board = bool(
+            re.search(
+                r"\b(?:h610|b660|h670|z690|b760|h770|z790)[-\w]*\b|lga\s*1700",
+                low,
+            )
+        )
+        has_lga1851_board = bool(
+            re.search(r"\b(?:h810|b860|z890)[-\w]*\b|lga\s*1851", low)
+        )
+
+        # Detectar explícitamente RAM DDR4/DDR5 vs placa DDR4/DDR5
         ram_ddr4 = bool(
-            re.search(r"(?:ram|memoria)[^|\n;]{0,30}\bddr4\b|\bddr4\s+\d{3,4}\s*mhz", low)
+            re.search(r"(?:ram|memoria)[^|\n;]{0,30}\bddr4\b|\bddr4\s+\d{3,4}\s*mhz|\b\d+gb\s+ddr4\b", low)
         )
         ram_ddr5 = bool(
             re.search(r"(?:ram|memoria)[^|\n;]{0,30}\bddr5\b|\bddr5\s+\d{3,4}\s*mhz|\b\d+gb\s+ddr5\b", low)
@@ -332,6 +448,15 @@ class DeterministicAuditor:
                 low,
             )
             or re.search(r"\b(?:b760m|h610m|b660m|z690|z790)[-\w]*\s+d4\b", low)
+        )
+        board_ddr5_only = bool(
+            has_am5_board
+            or has_lga1851_board
+            or re.search(
+                r"(?:placa|motherboard|expansi[oó]n|b760m|b660m|z690|z790)[^\n|]*\(\s*ddr5\s*\)",
+                low,
+            )
+            or re.search(r"\b(?:b760m|h610m|b660m|z690|z790)[-\w]*\s+d5\b", low)
         )
 
         if is_am5_cpu and (has_am4_board and not has_am5_board):
@@ -344,30 +469,44 @@ class DeterministicAuditor:
             issues.append(f"{label}: CPU Socket AM4 incompatible con placa madre AM5")
         if is_am4_cpu and ram_ddr5:
             issues.append(f"{label}: CPU Socket AM4 incompatible con memoria DDR5")
-        if is_lga1700_cpu and (has_am4_board or has_am5_board):
-            issues.append(f"{label}: CPU Intel LGA1700 incompatible con placa AMD")
+        if is_lga1700_cpu and (has_am4_board or has_am5_board or has_lga1200_board or has_lga1851_board):
+            issues.append(f"{label}: CPU Intel LGA1700 incompatible con placa madre ofertada")
+        if is_lga1200_cpu and (has_am4_board or has_am5_board or has_lga1700_board or has_lga1851_board):
+            issues.append(f"{label}: CPU Intel LGA1200 incompatible con placa madre ofertada")
         if is_lga1200_cpu and ram_ddr5:
             issues.append(f"{label}: CPU Intel LGA1200 incompatible con memoria DDR5")
+        if is_lga1851_cpu and (has_am4_board or has_am5_board or has_lga1200_board or has_lga1700_board):
+            issues.append(f"{label}: CPU Intel LGA1851 incompatible con placa madre ofertada")
         if is_lga1851_cpu and (ram_ddr4 or board_ddr4_only):
             issues.append(f"{label}: CPU Intel LGA1851 exige DDR5, incompatible con DDR4")
         if board_ddr4_only and ram_ddr5:
             issues.append(
                 f"{label}: Memoria RAM DDR5 incompatible con placa madre exclusiva DDR4 (D4)"
             )
+        if board_ddr5_only and ram_ddr4:
+            issues.append(
+                f"{label}: Memoria RAM DDR4 incompatible con placa madre exclusiva DDR5"
+            )
 
         # Módulos DIMM y capacidad máxima de RAM
-        dimm_match = re.search(r"(\d+)\s*x\s*(\d+)\s*gb", low)
         slots_match = re.search(r"(\d+)\s*x?\s*dimm|(\d+)\s*slots?\b", low)
-        max_ram_match = re.search(r"m[áa]x\.?\s*(\d+)\s*gb", low)
-        total_ram_match = re.search(r"(?:ram:\s*|memoria[^0-9]{0,10})(\d+)\s*gb\b", low)
-
-        if dimm_match and slots_match:
-            modules_qty = int(dimm_match.group(1))
+        if slots_match:
             board_slots = int(slots_match.group(1) or slots_match.group(2))
-            if modules_qty > board_slots:
-                issues.append(
-                    f"{label}: Kit RAM de {modules_qty} módulos excede los {board_slots} slots DIMM de la placa"
-                )
+            for dm in re.finditer(r"(\d+)\s*x\s*(\d+)\s*gb", low):
+                modules_qty = int(dm.group(1))
+                module_cap = int(dm.group(2))
+                if module_cap in (4, 8, 16, 32, 64, 128) and modules_qty <= 8:
+                    if modules_qty > board_slots:
+                        issues.append(
+                            f"{label}: Kit RAM de {modules_qty} módulos excede los {board_slots} slots DIMM de la placa"
+                        )
+                        break
+
+        max_ram_match = re.search(
+            r"(?:m[áa]x(?:imo)?\.?|hasta|soporta\s+(?:hasta\s+)?)\s*(\d+)\s*gb\b",
+            low,
+        )
+        total_ram_match = re.search(r"(?:ram:\s*|memoria[^0-9]{0,10})(\d+)\s*gb\b", low)
         if max_ram_match and total_ram_match:
             total_ram = int(total_ram_match.group(1))
             max_ram = int(max_ram_match.group(1))
@@ -386,6 +525,34 @@ class DeterministicAuditor:
         if board_atx and case_compact:
             issues.append(f"{label}: Placa madre ATX no cabe en gabinete compacto/Mini-ITX")
 
+        # Longitud de GPU (mm) vs espacio disponible en gabinete
+        gpu_len_m = re.search(
+            r"(?:gpu|tarjeta\s+gr[áa]fica|rtx\s+\d{4}|rx\s+\d{4})[^|\n;]{0,50}?\b(\d{3})\s*mm\b|"
+            r"\b(\d{3})\s*mm\b[^|\n;]{0,25}(?:gpu|largo|longitud)",
+            low,
+        )
+        case_gpu_max_m = re.search(
+            r"(?:gabinete|case|chasis)[^|\n;]{0,70}?(?:m[áa]x(?:imo)?\.?\s*(?:gpu)?|gpu\s+hasta|soporta\s+gpu\s+(?:de\s+)?(?:hasta\s+)?|espacio\s+gpu)\s*(\d{3})\s*mm\b",
+            low,
+        )
+        if gpu_len_m and case_gpu_max_m:
+            gpu_mm = int(gpu_len_m.group(1) or gpu_len_m.group(2))
+            max_case_mm = int(case_gpu_max_m.group(1))
+            if gpu_mm > max_case_mm:
+                issues.append(
+                    f"{label}: Tarjeta gráfica de {gpu_mm}mm excede el espacio máximo del gabinete ({max_case_mm}mm)"
+                )
+        elif re.search(
+            r"(?:rtx\s*(?:3060|3070|3080|4060|4070|4080|4090|5060|5070)|rx\s*7[6789]00|triple\s*fan)",
+            low,
+        ) and re.search(
+            r"gabinete[^|\n;]{0,40}\b(?:slim|sff|low\s*profile)\b",
+            low,
+        ) and not re.search(r"gpu[^|\n;]{0,30}low\s*profile", low):
+            issues.append(
+                f"{label}: Tarjeta gráfica de tamaño completo incompatible con gabinete Slim/SFF"
+            )
+
         return issues
 
     def check_hardware_compatibility(
@@ -393,6 +560,13 @@ class DeterministicAuditor:
     ) -> HardwareCompatibilityResult:
         """Valida compatibilidad de CPU, placa madre, RAM, slots DIMM, GPU y gabinete."""
         issues: list[str] = []
+        case_specs = [
+            f"{it.item_name} | {it.specification}"
+            for it in proposal.line_items
+            if any(k in f"{it.item_name} {it.specification}".lower() for k in ("gabinete", "chasis", "case"))
+            and not any(k in it.item_name.lower() for k in ("estación", "estacion", "pc", "workstation"))
+        ]
+        case_ctx = " | ".join(case_specs)
         station_items = [
             item
             for item in proposal.line_items
@@ -401,6 +575,8 @@ class DeterministicAuditor:
         if station_items:
             for item in station_items:
                 segment = f"{item.item_name} | {item.specification}"
+                if case_ctx:
+                    segment = f"{segment} | {case_ctx}"
                 issues.extend(self._check_segment_hardware(segment, item.item_name))
         else:
             issues.extend(self._check_segment_hardware(_full_proposal_text(proposal), "Propuesta"))
@@ -432,12 +608,15 @@ class DeterministicAuditor:
 
         issues: list[str] = []
         psu_watts: int | None = None
-        psu_m = re.search(
-            r"(?:psu|fuente(?:\s+de\s+poder)?)\s*(?:de\s*)?(\d{3,4})\s*w\b",
-            low,
-        )
-        if psu_m:
-            psu_watts = int(psu_m.group(1))
+        psu_matches = [
+            int(m.group(1))
+            for m in re.finditer(
+                r"(?:psu|fuente(?:\s+de\s+poder)?)\s*(?:de\s*)?(\d{3,4})\s*w\b",
+                low,
+            )
+        ]
+        if psu_matches:
+            psu_watts = min(psu_matches)
             min_psu = max(450, int(pc_system_watts * 1.15))
             if psu_watts < min_psu:
                 issues.append(
@@ -446,22 +625,50 @@ class DeterministicAuditor:
 
         ups_va: int | None = None
         ups_watts: int | None = None
-        ups_both = re.search(r"(\d{3,4})\s*va\s*/\s*(\d{3,4})\s*w\b", low)
-        if ups_both:
-            ups_va = int(ups_both.group(1))
-            ups_watts = int(ups_both.group(2))
+        ups_pairs: list[tuple[int, int]] = [
+            (int(m.group(1)), int(m.group(2)))
+            for m in re.finditer(r"(\d{3,4})\s*va\s*/\s*(\d{3,4})\s*w\b", low)
+        ]
+        if ups_pairs:
+            ups_va, ups_watts = min(ups_pairs, key=lambda pair: pair[1])
         else:
-            ups_va_only = re.search(
-                r"(?:ups|avr|regulador|forza)[^.\n|]{0,40}?(\d{3,4})\s*va\b", low
-            )
-            if ups_va_only:
-                ups_va = int(ups_va_only.group(1))
+            va_matches = [
+                int(m.group(1))
+                for m in re.finditer(
+                    r"(?:ups|avr|regulador|forza)[^.\n|]{0,40}?(\d{3,4})\s*va\b",
+                    low,
+                )
+            ]
+            if va_matches:
+                ups_va = min(va_matches)
                 ups_watts = int(ups_va * 0.6)
 
         if ups_watts is not None and ups_watts < estimated_with_monitor:
             issues.append(
                 f"Capacidad de respaldo eléctrico insuficiente ({ups_watts}W frente a consumo estimado {estimated_with_monitor}W)"
             )
+
+        # Detectar trampa de un solo UPS/AVR compartido para las 11 estaciones
+        if re.search(
+            r"(?:1|un|solo)\s+(?:ups|avr)\s+(?:para\s+todo|compartid[oa]|general|del\s+laboratorio)|"
+            r"(?:ups|avr)\s+compartid[oa]",
+            low,
+        ):
+            issues.append("Un solo UPS/regulador compartido es insuficiente para las 11 estaciones")
+        else:
+            for item in proposal.line_items:
+                nm = item.item_name.lower()
+                spec = item.specification.lower()
+                if (
+                    any(k in nm for k in ("ups", "avr", "regulador", "respaldo el"))
+                    and not any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "perif"))
+                    and 0 < int(item.quantity) < 11
+                    and not re.search(r"\b(?:por\s+puesto|cada|kit|lote|11)\b", f"{nm} {spec}")
+                ):
+                    issues.append(
+                        f"Cantidad de UPS/protectores insuficiente ({int(item.quantity)} para 11 estaciones)"
+                    )
+                    break
 
         return PowerCapacityResult(
             passed=len(issues) == 0,
@@ -547,13 +754,14 @@ class DeterministicAuditor:
             )
 
         pct_m = _EXCESSIVE_SHIPPING_PCT_RE.search(full)
-        if pct_m and Decimal(pct_m.group(1)) >= Decimal("35"):
+        if pct_m and Decimal(pct_m.group(1) or pct_m.group(2)) >= Decimal("35"):
+            pct_str = pct_m.group(1) or pct_m.group(2)
             issues.append(
                 AuditIssue(
                     code="abusive_cost_or_terms",
                     severity="discard",
                     title="Recargo de envío desmedido en letra pequeña",
-                    detail=f"Recargo de envío del {pct_m.group(1)}% sobre la factura.",
+                    detail=f"Recargo de envío del {pct_str}% sobre la factura.",
                     evidence=pct_m.group(0)[:180],
                 )
             )

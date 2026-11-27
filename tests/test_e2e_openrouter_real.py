@@ -122,7 +122,13 @@ async def test_e2e_batch_all_10_real_proposals_with_gemma_vision(tmp_path: Path)
     fake_job = type(
         "Job",
         (),
-        {"evaluation_id": "e2e", "events": []},
+        {
+            "evaluation_id": "e2e",
+            "events": [],
+            "created_at": "2026-11-27T12:00:00-04:00",
+            "finished_at": "2026-11-27T12:00:15-04:00",
+            "enable_live_web": False,
+        },
     )()
     report = mgr._build_report_payload(proj, fake_job, result.evaluations, result.evaluations[0].financial.bcv_rate_usd_ves)
 
@@ -190,8 +196,16 @@ async def test_e2e_api_sse_multimodal_real(tmp_path: Path) -> None:
     async with httpx.AsyncClient(
         transport=transport, base_url="http://testserver", timeout=60.0
     ) as client:
+        login_res = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "evaluador", "password": "Evaluador2026!"},
+        )
+        assert login_res.status_code == 200, login_res.text
+        headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
         run_res = await client.post(
             "/api/v1/evaluations/run",
+            headers=headers,
             data={
                 "project_name": "E2E Multimodal Mixto",
                 "location": "La Hoyada, Caracas",
@@ -202,13 +216,15 @@ async def test_e2e_api_sse_multimodal_real(tmp_path: Path) -> None:
         assert run_res.status_code == 202, run_res.text
         eval_id = run_res.json()["evaluation_id"]
 
-        async with client.stream("GET", f"/api/v1/evaluations/{eval_id}/stream") as stream_resp:
+        async with client.stream(
+            "GET", f"/api/v1/evaluations/{eval_id}/stream", headers=headers
+        ) as stream_resp:
             assert stream_resp.status_code == 200
             chunks = [chunk async for chunk in stream_resp.aiter_text()]
             raw_sse = "".join(chunks)
         assert "event: complete" in raw_sse
 
-        rep = (await client.get(f"/api/v1/reports/{eval_id}")).json()
+        rep = (await client.get(f"/api/v1/reports/{eval_id}", headers=headers)).json()
         assert rep["summary"]["total"] == 6
         assert rep["summary"]["valid_count"] == 4
         assert rep["summary"]["discarded_count"] == 2
@@ -216,4 +232,6 @@ async def test_e2e_api_sse_multimodal_real(tmp_path: Path) -> None:
             "Propuesta_131_ReTech_Outlet_Venezuela_CA",
             "Propuesta_975_Ofertas_Express_Digital_CA",
         }
-        assert (await client.get(f"/api/v1/reports/{eval_id}/xlsx")).status_code == 200
+        assert (
+            await client.get(f"/api/v1/reports/{eval_id}/xlsx", headers=headers)
+        ).status_code == 200
