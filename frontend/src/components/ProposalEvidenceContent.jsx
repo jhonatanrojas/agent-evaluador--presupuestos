@@ -20,9 +20,11 @@ import {
   formatUsd,
   formatVes,
 } from '../utils/format';
+import { ForensicXRayViewer } from './ForensicXRayViewer';
 
 export function ProposalEvidenceContent({
   proposal,
+  evaluationId = '',
   validRank = null,
   bcvRate = 50,
   currencyMode = 'dual',
@@ -120,6 +122,11 @@ export function ProposalEvidenceContent({
           </div>
         </div>
       </div>
+
+      {/* Visor Rayos X Forense sobre el Documento Original */}
+      {evaluationId && (
+        <ForensicXRayViewer evaluationId={evaluationId} proposal={proposal} />
+      )}
 
       {/* Evidencia Forense de Prompt Injection / Texto Oculto */}
       {(injection.detected || hiddenSegments.length > 0 || findings.length > 0) && (

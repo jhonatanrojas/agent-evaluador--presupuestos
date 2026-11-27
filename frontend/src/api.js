@@ -280,6 +280,10 @@ export function getPdfDownloadUrl(evaluationId) {
   return `${API_BASE}/reports/${evaluationId}/pdf`;
 }
 
+export function getOficioPdfDownloadUrl(evaluationId) {
+  return `${API_BASE}/reports/${evaluationId}/oficio-pdf`;
+}
+
 export function getMarkdownDownloadUrl(evaluationId) {
   return `${API_BASE}/reports/${evaluationId}/markdown`;
 }
@@ -345,4 +349,57 @@ export async function fetchPracticeFileAsFile(kind, filename, mimeType) {
   }
   const blob = await res.blob();
   return new File([blob], filename, { type: mimeType || blob.type || 'application/octet-stream' });
+}
+
+export async function fetchProposalXray(evaluationId, proposalId, page = 1) {
+  const res = await fetch(
+    `${API_BASE}/evaluations/${encodeURIComponent(evaluationId)}/proposals/${encodeURIComponent(proposalId)}/xray?page=${page}`,
+    {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    }
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo obtener análisis de Rayos X');
+  return body;
+}
+
+export async function fetchProposalPreviewBlobUrl(evaluationId, proposalId, page = 1) {
+  const res = await fetch(
+    `${API_BASE}/evaluations/${encodeURIComponent(evaluationId)}/proposals/${encodeURIComponent(proposalId)}/preview?page=${page}`,
+    {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'Vista previa visual no disponible');
+  }
+  const blob = await res.blob();
+  return window.URL.createObjectURL(blob);
+}
+
+export async function verifyDocumentPdf(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${API_BASE}/verify/document`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders(),
+    body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo verificar el documento PDF');
+  return body;
+}
+
+export async function verifyDocumentSeal(sealId) {
+  const res = await fetch(`${API_BASE}/verify/seal/${encodeURIComponent(sealId)}`, {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo consultar el sello');
+  return body;
 }

@@ -5,6 +5,7 @@ import { ProposalEvidenceContent } from './ProposalEvidenceContent';
 
 export function ProposalEvidenceDrawer({
   proposal,
+  evaluationId = '',
   validRank = null,
   bcvRate,
   currencyMode = 'dual',
@@ -62,6 +63,7 @@ export function ProposalEvidenceDrawer({
         <div className="flex-1 overflow-y-auto p-6">
           <ProposalEvidenceContent
             proposal={proposal}
+            evaluationId={evaluationId}
             validRank={validRank}
             bcvRate={bcvRate}
             currencyMode={currencyMode}

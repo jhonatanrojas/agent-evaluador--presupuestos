@@ -4,6 +4,7 @@ import {
   FolderKanban,
   Building2,
   ShieldCheck,
+  FileCheck2,
   Lock,
   Sun,
   Moon,
@@ -107,6 +108,11 @@ export function AppShell({
       id: 'audit',
       label: 'Bitácora y Seguridad',
       icon: ShieldCheck,
+    },
+    {
+      id: 'verify',
+      label: 'Verificar Acta QR',
+      icon: FileCheck2,
     },
   ];
 

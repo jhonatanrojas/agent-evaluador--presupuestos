@@ -21,6 +21,7 @@ import { FeasibilityReport } from './components/FeasibilityReport';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { ProvidersPanel } from './components/ProvidersPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
+import { VerifyDocumentPanel } from './components/VerifyDocumentPanel';
 import { ToastContainer } from './components/ToastContainer';
 import { PresentationPill } from './components/PresentationPill';
 import { cleanText } from './utils/format';
@@ -30,6 +31,7 @@ const SECTION_TO_PATH = {
   projects: '/procesos',
   providers: '/proveedores',
   audit: '/seguridad',
+  verify: '/verificar',
 };
 
 const PATH_TO_SECTION = {
@@ -38,6 +40,7 @@ const PATH_TO_SECTION = {
   '/procesos': 'projects',
   '/proveedores': 'providers',
   '/seguridad': 'audit',
+  '/verificar': 'verify',
 };
 
 function resolveInitialTheme() {
@@ -91,6 +94,14 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [presentationMode, setPresentationMode] = useState(false);
   const [activePitchStep, setActivePitchStep] = useState('ranking');
+  const [verifyMode, setVerifyMode] = useState(() => window.location.pathname === '/verificar');
+  const [initialVerifySeal] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('seal') || '';
+    } catch {
+      return '';
+    }
+  });
 
   const unsubscribeRef = useRef(null);
 
@@ -151,19 +162,24 @@ export default function App() {
     }
   }, []);
 
-  // Autenticación inicial + URL /login
+  // Autenticación inicial + URL /login + /verificar
   useEffect(() => {
     let mounted = true;
     getMe()
       .then((user) => {
         if (!mounted) return;
         setCurrentUser(user);
+        const curPath = window.location.pathname;
         if (!user) {
-          if (window.location.pathname !== '/login') {
+          if (curPath === '/verificar') {
+            setVerifyMode(true);
+          } else if (curPath !== '/login') {
             window.history.replaceState({}, '', '/login');
           }
         } else {
-          if (window.location.pathname === '/login' || window.location.pathname === '/') {
+          if (curPath === '/verificar') {
+            setActiveSection('verify');
+          } else if (curPath === '/login' || curPath === '/') {
             window.history.replaceState({}, '', '/evaluacion');
             setActiveSection('evaluate');
           }
@@ -173,7 +189,9 @@ export default function App() {
       .catch(() => {
         if (!mounted) return;
         setCurrentUser(null);
-        window.history.replaceState({}, '', '/login');
+        if (window.location.pathname !== '/verificar') {
+          window.history.replaceState({}, '', '/login');
+        }
       })
       .finally(() => {
         if (mounted) setAuthChecking(false);
@@ -183,6 +201,7 @@ export default function App() {
 
     const onPopState = () => {
       const p = window.location.pathname;
+      setVerifyMode(p === '/verificar');
       if (p !== '/login' && PATH_TO_SECTION[p]) {
         setActiveSection(PATH_TO_SECTION[p]);
       }
@@ -453,6 +472,9 @@ export default function App() {
     if (activeSection === 'audit') {
       return [{ label: 'Bitácora y Seguridad' }, { label: 'Integridad SHA-256 & AES-256' }];
     }
+    if (activeSection === 'verify') {
+      return [{ label: 'Verificar Acta QR' }, { label: 'Autenticidad SHA-256 & Ed25519' }];
+    }
     if (evaluateMode === 'report' && report) {
       const tabNames = {
         resumen: 'Resumen y Comparativa',
@@ -496,6 +518,20 @@ export default function App() {
   }
 
   if (!currentUser) {
+    if (verifyMode) {
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6 sm:p-10">
+          <VerifyDocumentPanel
+            initialSeal={initialVerifySeal}
+            onBackToLogin={() => {
+              setVerifyMode(false);
+              window.history.pushState({}, '', '/login');
+            }}
+          />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </div>
+      );
+    }
     return (
       <>
         <LoginPage
@@ -607,6 +643,10 @@ export default function App() {
 
         {activeSection === 'audit' && (
           <AuditLogPanel currentUser={currentUser} onToast={pushToast} />
+        )}
+
+        {activeSection === 'verify' && (
+          <VerifyDocumentPanel initialSeal={initialVerifySeal} />
         )}
       </AppShell>
 

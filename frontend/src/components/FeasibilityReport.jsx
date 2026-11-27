@@ -28,6 +28,7 @@ import {
   downloadReportFile,
   getCsvDownloadUrl,
   getMarkdownDownloadUrl,
+  getOficioPdfDownloadUrl,
   getPdfDownloadUrl,
   getSalidaJsonDownloadUrl,
   getXlsxDownloadUrl,
@@ -51,6 +52,9 @@ import { ProposalEvidenceContent } from './ProposalEvidenceContent';
 import { RagChatView, HumanReviewView } from './RagAndReviewPanel';
 import { AgentTracePanel } from './AgentTracePanel';
 import { StatusConfirmationModal } from './StatusConfirmationModal';
+import { FinancialStressSimulator } from './FinancialStressSimulator';
+import { VerdictVoiceBar } from './VerdictVoiceBar';
+import { CollusionGraphCard } from './CollusionGraphCard';
 
 const REPORT_TABS = [
   { id: 'resumen', label: 'Resumen y Comparativa', icon: BarChart3 },
@@ -298,11 +302,19 @@ export function FeasibilityReport({
   const exportItems = [
     {
       id: 'pdf',
-      label: 'Informe Ejecutivo PDF',
-      sub: 'Acta formal para firma',
+      label: 'Informe Ejecutivo PDF (QR)',
+      sub: 'Acta sellada SHA-256 + Ed25519',
       icon: FileText,
       url: getPdfDownloadUrl(evaluation_id),
       fallback: `informe_${evaluation_id}.pdf`,
+    },
+    {
+      id: 'oficio',
+      label: 'Oficio de Adjudicación PDF',
+      sub: 'Resolución oficial lista para firmar',
+      icon: Award,
+      url: getOficioPdfDownloadUrl(evaluation_id),
+      fallback: `oficio_adjudicacion_${evaluation_id}.pdf`,
     },
     {
       id: 'xlsx',
@@ -594,6 +606,8 @@ export function FeasibilityReport({
                       Inspeccionar Evidencia (#1)
                     </button>
                   )}
+
+                  <VerdictVoiceBar report={report} onToast={onToast} />
                 </div>
 
                 <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-[270px] text-right space-y-2.5">
@@ -839,6 +853,12 @@ export function FeasibilityReport({
               </div>
             </section>
           )}
+
+          {/* Simulador de Estrés Cambiario y Logístico 60 FPS */}
+          <FinancialStressSimulator
+            validProposals={validProposals}
+            baseBcvRate={bcvRate}
+          />
 
           {/* Tabla Comparativa Contable */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4 shadow-sm">
@@ -1144,6 +1164,7 @@ export function FeasibilityReport({
               {activeForensicProposal ? (
                 <ProposalEvidenceContent
                   proposal={activeForensicProposal}
+                  evaluationId={evaluation_id}
                   validRank={validRankById[activeForensicProposal.proposal_id] || null}
                   bcvRate={bcvRate}
                   currencyMode={currencyMode}
@@ -1155,6 +1176,13 @@ export function FeasibilityReport({
               )}
             </div>
           </div>
+
+          {report.collusion_analysis && (
+            <CollusionGraphCard
+              collusion={report.collusion_analysis}
+              onInspectProposal={(pid) => setFocusedForensicId(pid)}
+            />
+          )}
         </div>
       )}
 
@@ -1248,6 +1276,7 @@ export function FeasibilityReport({
       {/* Drawer desde citas RAG o tabla */}
       <ProposalEvidenceDrawer
         proposal={drawerProposal}
+        evaluationId={evaluation_id}
         validRank={
           drawerProposal ? validRankById[drawerProposal.proposal_id] || null : null
         }
