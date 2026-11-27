@@ -399,7 +399,9 @@ class ProposalAgentOrchestrator:
             if force or state.hardware is None:
                 state.hardware = self.auditor.check_hardware_compatibility(prop)
             if force or state.power is None:
-                state.power = self.auditor.check_power_capacity(prop)
+                state.power = self.auditor.check_power_capacity(
+                    prop, project=state.project
+                )
             hw, pwr = state.hardware, state.power
             result = {
                 "hardware_passed": hw.passed,

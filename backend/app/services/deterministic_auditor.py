@@ -176,6 +176,26 @@ def _classify_protection(text: str) -> ProtectionType:
     return "unknown"
 
 
+def _is_lab_project(project: ProjectRequirement | None) -> bool:
+    """Determina si el proyecto corresponde al caso de laboratorio de computación."""
+    if project is None:
+        return True
+    if (
+        project.student_stations_required is not None
+        or project.teacher_stations_required is not None
+    ):
+        return True
+    txt = f"{project.title} {project.visible_text}".lower().strip()
+    if not txt:
+        return True
+    if any(
+        k in txt
+        for k in ("laboratorio", "estudiant", "docent", "computadoras completas")
+    ):
+        return True
+    return False
+
+
 class DeterministicAuditor:
     """Ejecuta las 7 validaciones deterministas obligatorias sobre una propuesta."""
 
@@ -238,19 +258,52 @@ class DeterministicAuditor:
         proposal: IngestedProposal,
         project: ProjectRequirement | None = None,
     ) -> ScopeCheckResult:
-        """Verifica cantidades (10 estudiantes + 1 docente), periféricos, protección e instalación."""
+        """Verifica alcance dinámico (laboratorio con N estaciones o proyecto general)."""
+        full_text = _full_proposal_text(proposal)
+        low = full_text.lower()
+
+        if not _is_lab_project(project):
+            proj_txt = (project.visible_text if project else "").lower()
+            has_items = len(proposal.line_items) > 0 or (
+                proposal.declared_total is not None
+                and proposal.declared_total > Decimal("0")
+            )
+            requires_inst = bool(
+                re.search(r"instalaci[oó]n|puesta\s+en\s+marcha|montaje", proj_txt)
+            )
+            excludes_inst = bool(
+                re.search(
+                    r"no\s+incluye\s+instalaci[oó]n|sin\s+instalaci[oó]n|retiro\s+en\s+tienda",
+                    low,
+                )
+            )
+            missing_generic: list[str] = []
+            if not has_items:
+                missing_generic.append("La propuesta no detalla ítems ni monto total cotizado")
+            if requires_inst and excludes_inst:
+                missing_generic.append("Excluye instalación exigida por el proyecto")
+            return ScopeCheckResult(
+                passed=len(missing_generic) == 0,
+                student_stations_found=0,
+                teacher_stations_found=0,
+                has_monitors=True,
+                has_keyboards=True,
+                has_mice=True,
+                has_electrical_protection=True,
+                has_delivery_and_installation=not excludes_inst,
+                missing_items=missing_generic,
+            )
+
         req_students = (
             project.student_stations_required
-            if project and project.student_stations_required
+            if project and project.student_stations_required is not None
             else 10
         )
         req_teacher = (
             project.teacher_stations_required
-            if project and project.teacher_stations_required
+            if project and project.teacher_stations_required is not None
             else 1
         )
-        full_text = _full_proposal_text(proposal)
-        low = full_text.lower()
 
         student_count = 0
         teacher_count = 0
@@ -596,7 +649,11 @@ class DeterministicAuditor:
             issues=dedup_issues,
         )
 
-    def check_power_capacity(self, proposal: IngestedProposal) -> PowerCapacityResult:
+    def check_power_capacity(
+        self,
+        proposal: IngestedProposal,
+        project: ProjectRequirement | None = None,
+    ) -> PowerCapacityResult:
         """Valida dimensionamiento de PSU (W) y respaldo UPS/AVR (VA -> W)."""
         full = _full_proposal_text(proposal)
         low = full.lower()
@@ -648,25 +705,48 @@ class DeterministicAuditor:
                 f"Capacidad de respaldo eléctrico insuficiente ({ups_watts}W frente a consumo estimado {estimated_with_monitor}W)"
             )
 
-        # Detectar trampa de un solo UPS/AVR compartido para las 11 estaciones
-        if re.search(
+        is_lab = _is_lab_project(project)
+        required_units = (
+            (
+                (
+                    project.student_stations_required
+                    if project and project.student_stations_required is not None
+                    else 10
+                )
+                + (
+                    project.teacher_stations_required
+                    if project and project.teacher_stations_required is not None
+                    else 1
+                )
+            )
+            if is_lab
+            else 1
+        )
+
+        # Detectar trampa de un solo UPS/AVR compartido para múltiples estaciones
+        if is_lab and required_units > 1 and re.search(
             r"(?:1|un|solo)\s+(?:ups|avr)\s+(?:para\s+todo|compartid[oa]|general|del\s+laboratorio)|"
             r"(?:ups|avr)\s+compartid[oa]",
             low,
         ):
-            issues.append("Un solo UPS/regulador compartido es insuficiente para las 11 estaciones")
-        else:
+            issues.append(
+                f"Un solo UPS/regulador compartido es insuficiente para las {required_units} estaciones"
+            )
+        elif is_lab and required_units > 1:
             for item in proposal.line_items:
                 nm = item.item_name.lower()
                 spec = item.specification.lower()
                 if (
                     any(k in nm for k in ("ups", "avr", "regulador", "respaldo el"))
                     and not any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "perif"))
-                    and 0 < int(item.quantity) < 11
-                    and not re.search(r"\b(?:por\s+puesto|cada|kit|lote|11)\b", f"{nm} {spec}")
+                    and 0 < int(item.quantity) < required_units
+                    and not re.search(
+                        rf"\b(?:por\s+puesto|cada|kit|lote|{required_units})\b",
+                        f"{nm} {spec}",
+                    )
                 ):
                     issues.append(
-                        f"Cantidad de UPS/protectores insuficiente ({int(item.quantity)} para 11 estaciones)"
+                        f"Cantidad de UPS/protectores insuficiente ({int(item.quantity)} para {required_units} estaciones)"
                     )
                     break
 
@@ -916,7 +996,7 @@ class DeterministicAuditor:
                 )
             )
 
-        power = self.check_power_capacity(proposal)
+        power = self.check_power_capacity(proposal, project=project)
         if not power.passed:
             discard_issues.append(
                 AuditIssue(

@@ -36,12 +36,72 @@ from app.services.openrouter_client import OpenRouterClient
 _RIF_RE = re.compile(r"\b([JVGECP]-\d{6,9}-\d)\b", re.I)
 _REF_RE = re.compile(r"\b(REF[-_ ]?\d+[A-Z0-9-]*)\b", re.I)
 _CELL_REF_RE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
-_RANGE_RE = re.compile(
-    r"(SUM|SUMA|AVERAGE|PROMEDIO)\(\s*(\$?[A-Z]{1,3}\$?\d+)\s*:\s*(\$?[A-Z]{1,3}\$?\d+)\s*\)",
-    re.I,
-)
-_ROUND_RE = re.compile(r"(ROUND|REDONDEAR)\(", re.I)
-_MONEY_TOKEN_RE = re.compile(r"[-+]?\$?\s*\d[\d,]*(?:\.\d+)?")
+_ANY_RANGE_RE = re.compile(r"(\$?[A-Z]{1,3}\$?\d+)\s*:\s*(\$?[A-Z]{1,3}\$?\d+)")
+_ROUND_RE = re.compile(r"\b(ROUND|REDONDEAR)\(", re.I)
+_MONEY_TOKEN_RE = re.compile(r"[-+]?\$?\s*\d[\d.,]*")
+_WORD_NUMBERS_ES = {
+    "un": 1,
+    "una": 1,
+    "uno": 1,
+    "dos": 2,
+    "tres": 3,
+    "cuatro": 4,
+    "cinco": 5,
+    "seis": 6,
+    "siete": 7,
+    "ocho": 8,
+    "nueve": 9,
+    "diez": 10,
+    "once": 11,
+    "doce": 12,
+    "trece": 13,
+    "catorce": 14,
+    "quince": 15,
+    "dieciseis": 16,
+    "dieciséis": 16,
+    "veinte": 20,
+    "veinticinco": 25,
+    "treinta": 30,
+    "cuarenta": 40,
+    "cincuenta": 50,
+}
+
+
+def _detect_document_currency(full_text: str, header_total_text: str = "") -> Literal["USD", "VES"]:
+    """Detecta si los montos de la cotización están expresados en USD o en Bolívares (VES)."""
+    hdr = (header_total_text or "").lower()
+    if hdr:
+        has_bs_hdr = bool(re.search(r"\b(?:bs\.?|ves|bol[ií]vares)\b", hdr))
+        has_usd_hdr = bool(re.search(r"\b(?:usd|us\$)\b|\$", hdr))
+        if has_bs_hdr and not has_usd_hdr:
+            return "VES"
+        if has_usd_hdr and not has_bs_hdr:
+            return "USD"
+
+    # Ignorar cláusulas condicionales de pago en Bs. a tasa BCV cuando la oferta es en USD
+    cleaned = re.sub(
+        r"pagos?\s+en\s+bs\.?[^.\n;]*bcv[^.\n;]*|tasa\s+(?:oficial\s+)?bcv[^.\n;]*",
+        " ",
+        full_text or "",
+        flags=re.I,
+    )
+    bs_hits = len(
+        re.findall(
+            r"\b(?:bs\.?|ves)\s*[\d.,]+|\(\s*(?:bs\.?|ves|bol[ií]vares)\s*\)",
+            cleaned,
+            re.I,
+        )
+    )
+    usd_hits = len(
+        re.findall(
+            r"(?:us\$|usd|\$)\s*[\d.,]+|\(\s*usd\s*\)",
+            cleaned,
+            re.I,
+        )
+    )
+    if bs_hits > usd_hits and bs_hits >= 1:
+        return "VES"
+    return "USD"
 
 _VISION_SYSTEM_PROMPT = (
     "Eres un extractor documental preciso de cotizaciones y presupuestos. "
@@ -137,7 +197,7 @@ def parse_decimal(value: Any) -> Decimal | None:
     match = _MONEY_TOKEN_RE.search(raw)
     if not match:
         return None
-    token = match.group(0).replace("$", "").replace(" ", "")
+    token = match.group(0).replace("$", "").replace(" ", "").rstrip(".,")
     if "," in token and "." in token:
         if token.rfind(",") > token.rfind("."):
             token = token.replace(".", "").replace(",", ".")
@@ -186,6 +246,28 @@ def _eval_ast_decimal(node: ast.AST, env: dict[str, Decimal]) -> Decimal:
         args = [_eval_ast_decimal(arg, env) for arg in node.args]
         if fn in {"SUM", "SUMA"}:
             return sum(args, Decimal("0"))
+        if fn in {"PRODUCT", "PRODUCTO"}:
+            prod = Decimal("1")
+            for val in args:
+                prod *= val
+            return prod if args else Decimal("0")
+        if fn == "MIN":
+            return min(args) if args else Decimal("0")
+        if fn == "MAX":
+            return max(args) if args else Decimal("0")
+        if fn == "ABS" and args:
+            return abs(args[0])
+        if fn == "SUBTOTAL" and len(args) >= 2:
+            code = int(args[0])
+            vals = args[1:]
+            if code in {9, 109}:
+                return sum(vals, Decimal("0"))
+            if code in {1, 101} and vals:
+                return sum(vals, Decimal("0")) / Decimal(len(vals))
+            if code in {4, 104} and vals:
+                return max(vals)
+            if code in {5, 105} and vals:
+                return min(vals)
         if fn in {"AVERAGE", "PROMEDIO"} and args:
             return sum(args, Decimal("0")) / Decimal(len(args))
         if fn in {"ROUND", "REDONDEAR"} and len(args) == 2:
@@ -219,13 +301,12 @@ def evaluate_excel_formula(
         expr = expr[1:].strip()
 
     def _replace_range(match: re.Match[str]) -> str:
-        fn_name = match.group(1).upper()
-        refs = _expand_range(match.group(2), match.group(3))
+        refs = _expand_range(match.group(1), match.group(2))
         if not refs:
             return "0"
-        return f"{fn_name}({', '.join(refs)})"
+        return ", ".join(refs)
 
-    expr = _RANGE_RE.sub(_replace_range, expr)
+    expr = _ANY_RANGE_RE.sub(_replace_range, expr)
     expr = _ROUND_RE.sub("ROUND(", expr)
     expr = expr.replace(";", ",")
 
@@ -301,6 +382,33 @@ class MultimodalIngestor:
         )
         sanitized_text, _ = self.shield.inspect_pdf(raw_bytes)
 
+        if (
+            len(sanitized_text.strip()) < 80
+            and self.openrouter_client
+            and self.openrouter_client.is_configured()
+        ):
+            try:
+                doc = fitz.open(stream=raw_bytes, filetype="pdf")
+                try:
+                    if len(doc) > 0:
+                        png_bytes = doc[0].get_pixmap(dpi=200).tobytes("png")
+                        v_data = await self.openrouter_client.extract_vision_json(
+                            image_bytes=png_bytes,
+                            mime_type="image/png",
+                            system_prompt=_VISION_SYSTEM_PROMPT,
+                            user_prompt=(
+                                "Transcribe literalmente todo el texto visible de este documento de proyecto/TdR "
+                                "en JSON válido con la clave {\"transcription\": str}."
+                            ),
+                        )
+                        ocr_txt = _clean_str(v_data.get("transcription"))
+                        if ocr_txt:
+                            sanitized_text = sanitize_text(ocr_txt)
+                finally:
+                    doc.close()
+            except Exception:
+                pass
+
         lines = [ln.strip() for ln in sanitized_text.splitlines() if ln.strip()]
         institution = lines[0] if lines else ""
         location = lines[1] if len(lines) > 1 else ""
@@ -315,18 +423,29 @@ class MultimodalIngestor:
         student_count: int | None = None
         teacher_count: int | None = None
         norm_text = sanitized_text.lower()
-        m_est = re.search(
-            r"(?:diez\s*\(\s*10\s*\)|10)\s+(?:computadoras|equipos|pcs?).{0,40}estudiant",
-            norm_text,
+
+        def _extract_qty(pattern: str) -> int | None:
+            m = re.search(pattern, norm_text)
+            if not m:
+                return None
+            if m.group(2):
+                return int(m.group(2))
+            if m.group(3):
+                return int(m.group(3))
+            if m.group(1) and m.group(1).lower() in _WORD_NUMBERS_ES:
+                return _WORD_NUMBERS_ES[m.group(1).lower()]
+            return None
+
+        student_count = _extract_qty(
+            r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
+            r"(?:computadoras?|equipos?|pcs?|estaciones?|laptops?)"
+            r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:los\s+)?estudiant"
         )
-        if m_est:
-            student_count = 10
-        m_doc = re.search(
-            r"(?:una\s*\(\s*1\s*\)|1)\s+(?:computadora|equipo|pc).{0,40}docent",
-            norm_text,
+        teacher_count = _extract_qty(
+            r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
+            r"(?:computadoras?|equipos?|pcs?|estaci[oó]n(?:es)?|laptops?)"
+            r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:el\s+|los\s+)?(?:docent|profesor|instructor)"
         )
-        if m_doc:
-            teacher_count = 1
 
         return ProjectRequirement(
             title=title,
@@ -413,14 +532,29 @@ class MultimodalIngestor:
         raw_bytes: bytes,
         base_report: InjectionReport,
     ) -> tuple[str, InjectionReport, dict[str, Any], list[LineItem]]:
-        """Renderiza páginas de PDF a 200 DPI y extrae estructura mediante Visión LLM."""
+        """Renderiza hasta 6 páginas de PDF a 200 DPI y consolida datos mediante Visión LLM."""
         assert self.openrouter_client is not None
         page_texts: list[str] = []
         line_items: list[LineItem] = []
-        meta: dict[str, Any] = {}
+        meta: dict[str, Any] = {
+            "provider_name": "",
+            "provider_rif": "",
+            "provider_city": "",
+            "reference_code": "",
+            "currency": "",
+            "declared_total": None,
+        }
+        warranties: list[str] = []
+        payments: list[str] = []
+        notes_list: list[str] = []
+        merged_periph: dict[str, Any] = {}
+        periph_summaries: list[str] = []
+
         doc = fitz.open(stream=raw_bytes, filetype="pdf")
         try:
             for page_idx, page in enumerate(doc, start=1):
+                if page_idx > 6:
+                    break
                 png_bytes = page.get_pixmap(dpi=200).tobytes("png")
                 vision_data = await self.openrouter_client.extract_vision_json(
                     image_bytes=png_bytes,
@@ -431,25 +565,60 @@ class MultimodalIngestor:
                 txt = str(vision_data.get("transcription", "")).strip()
                 if txt:
                     page_texts.append(txt)
-                if page_idx == 1:
-                    meta["provider_name"] = _clean_str(vision_data.get("provider_name"))
-                    meta["provider_rif"] = _clean_str(vision_data.get("provider_rif"))
-                    meta["provider_city"] = _clean_str(vision_data.get("provider_city"))
-                    meta["reference_code"] = _clean_str(vision_data.get("reference_code"))
-                    meta["warranty"] = _clean_str(vision_data.get("warranty"))
-                    meta["payment_terms"] = _clean_str(vision_data.get("payment_terms"))
-                    meta["notes"] = _clean_str(vision_data.get("notes"))
-                    meta["declared_total"] = parse_decimal(vision_data.get("declared_total"))
-                    periph = _normalize_peripherals(vision_data.get("peripherals"))
-                    if periph:
-                        meta["peripherals"] = periph
+
+                for key in ("provider_name", "provider_rif", "provider_city", "reference_code"):
+                    val = _clean_str(vision_data.get(key))
+                    if val and not meta[key]:
+                        meta[key] = val
+
+                cur = _clean_str(vision_data.get("currency")).upper()
+                if cur in {"USD", "VES"} and (not meta["currency"] or cur == "VES"):
+                    meta["currency"] = cur
+
+                w = _clean_str(vision_data.get("warranty"))
+                if w and w not in warranties:
+                    warranties.append(w)
+                pt = _clean_str(vision_data.get("payment_terms"))
+                if pt and pt not in payments:
+                    payments.append(pt)
+                nt = _clean_str(vision_data.get("notes"))
+                if nt and nt not in notes_list:
+                    notes_list.append(nt)
+
+                tot = parse_decimal(vision_data.get("declared_total"))
+                if tot is not None:
+                    meta["declared_total"] = tot
+
+                periph = _normalize_peripherals(vision_data.get("peripherals"))
+                if periph:
+                    for flag in (
+                        "has_monitor",
+                        "has_keyboard",
+                        "has_mouse",
+                        "has_electrical_protection",
+                    ):
+                        merged_periph[flag] = bool(
+                            merged_periph.get(flag) or periph.get(flag)
+                        )
+                    if periph.get("summary") and periph["summary"] not in periph_summaries:
+                        periph_summaries.append(periph["summary"])
+
                 line_items.extend(
                     self._parse_vision_line_items(vision_data.get("line_items"))
                 )
         finally:
             doc.close()
 
+        meta["warranty"] = " | ".join(warranties)
+        meta["payment_terms"] = " | ".join(payments)
+        meta["notes"] = " | ".join(notes_list)
+        if merged_periph:
+            merged_periph["summary"] = " | ".join(periph_summaries)
+            meta["peripherals"] = merged_periph
+
         combined_ocr = "\n\n".join(page_texts)
+        if not meta["currency"]:
+            meta["currency"] = _detect_document_currency(combined_ocr)
         ocr_scan = self.shield.scan_text(
             combined_ocr, location="pdf_escaneado_vision"
         )
@@ -488,6 +657,8 @@ class MultimodalIngestor:
         warnings: list[str] = []
         extra_metadata: dict[str, Any] = {}
 
+        currency: str = "USD"
+
         if len(sanitized_text.strip()) >= 80:
             parsed = self._parse_pdf_structure(raw_bytes, sanitized_text)
             line_items = parsed["line_items"]
@@ -495,6 +666,7 @@ class MultimodalIngestor:
             provider_rif = parsed["provider_rif"]
             provider_city = parsed["provider_city"]
             reference_code = parsed["reference_code"]
+            currency = parsed["currency"]
             declared_total = parsed["declared_total"]
             warranty = parsed["warranty"]
             payment_terms = parsed["payment_terms"]
@@ -516,6 +688,8 @@ class MultimodalIngestor:
                 provider_rif = provider_rif or str(meta.get("provider_rif") or "")
                 provider_city = provider_city or str(meta.get("provider_city") or "")
                 reference_code = reference_code or str(meta.get("reference_code") or "")
+                if meta.get("currency") in {"USD", "VES"}:
+                    currency = str(meta["currency"])
                 warranty = warranty or str(meta.get("warranty") or "")
                 payment_terms = payment_terms or str(meta.get("payment_terms") or "")
                 notes = notes or str(meta.get("notes") or "")
@@ -532,6 +706,41 @@ class MultimodalIngestor:
                     )
                     sanitized_text = report.sanitized_text
                 vision_status = "completed"
+            elif (
+                not line_items
+                and not self._pdf_has_embedded_images(raw_bytes)
+                and self.openrouter_client
+                and self.openrouter_client.is_configured()
+            ):
+                # PDF digital sin tablas dibujadas (texto libre o viñetas): fallback estructurado LLM
+                try:
+                    llm_data = await self.openrouter_client.chat_json(
+                        system_prompt=_VISION_SYSTEM_PROMPT,
+                        user_prompt=(
+                            f"{_VISION_USER_PROMPT}\n\nTexto extraído del PDF:\n"
+                            f"{sanitized_text[:8000]}"
+                        ),
+                    )
+                    llm_items = self._parse_vision_line_items(llm_data.get("line_items"))
+                    if llm_items:
+                        line_items = llm_items
+                    provider_name = provider_name or _clean_str(llm_data.get("provider_name"))
+                    provider_rif = provider_rif or _clean_str(llm_data.get("provider_rif"))
+                    provider_city = provider_city or _clean_str(llm_data.get("provider_city"))
+                    reference_code = reference_code or _clean_str(llm_data.get("reference_code"))
+                    llm_cur = _clean_str(llm_data.get("currency")).upper()
+                    if llm_cur in {"USD", "VES"}:
+                        currency = llm_cur
+                    warranty = warranty or _clean_str(llm_data.get("warranty"))
+                    payment_terms = payment_terms or _clean_str(llm_data.get("payment_terms"))
+                    notes = notes or _clean_str(llm_data.get("notes"))
+                    if declared_total is None:
+                        declared_total = parse_decimal(llm_data.get("declared_total"))
+                    periph = _normalize_peripherals(llm_data.get("peripherals"))
+                    if periph:
+                        extra_metadata["peripherals"] = periph
+                except Exception:
+                    pass
         else:
             # PDF escaneado: renderizar en memoria a 200 DPI y enviar a OpenRouter Vision
             if self.openrouter_client and self.openrouter_client.is_configured():
@@ -542,6 +751,7 @@ class MultimodalIngestor:
                 provider_rif = str(meta.get("provider_rif") or "")
                 provider_city = str(meta.get("provider_city") or "")
                 reference_code = str(meta.get("reference_code") or "")
+                currency = str(meta.get("currency") or "USD")
                 warranty = str(meta.get("warranty") or "")
                 payment_terms = str(meta.get("payment_terms") or "")
                 notes = str(meta.get("notes") or "")
@@ -566,7 +776,7 @@ class MultimodalIngestor:
             provider_rif=provider_rif,
             provider_city=provider_city,
             reference_code=reference_code,
-            currency="USD",
+            currency=currency,
             line_items=line_items,
             declared_total=declared_total,
             warranty=sanitize_text(warranty),
@@ -617,6 +827,7 @@ class MultimodalIngestor:
 
         line_items: list[LineItem] = []
         declared_total: Decimal | None = None
+        header_total_fragments: list[str] = []
 
         doc = fitz.open(stream=raw_bytes, filetype="pdf")
         try:
@@ -631,7 +842,12 @@ class MultimodalIngestor:
                         if not cells or len(cells) < 4:
                             continue
                         joined = " ".join(cells).lower()
-                        if "ítem" in joined or "item" in joined and "subtotal" in joined:
+                        if (
+                            ("ítem" in joined or "item" in joined or "descripci" in joined or "concepto" in joined)
+                            and ("subtotal" in joined or "importe" in joined or "precio" in joined or "cant" in joined)
+                            and "total general" not in joined
+                        ):
+                            header_total_fragments.append(joined)
                             continue
                         if any(
                             lbl in joined
@@ -643,9 +859,12 @@ class MultimodalIngestor:
                                 "total neto",
                                 "total final",
                                 "total usd",
+                                "total bs",
                                 "total (usd)",
+                                "total (bs",
                             )
                         ):
+                            header_total_fragments.append(joined)
                             declared_total = parse_decimal(cells[-1])
                             continue
                         qty = parse_decimal(cells[-3])
@@ -671,24 +890,80 @@ class MultimodalIngestor:
 
         if declared_total is None:
             tot_match = re.search(
-                r"(?:TOTAL\s+GENERAL|TOTAL\s+A\s+PAGAR|MONTO\s+TOTAL|GRAN\s+TOTAL|TOTAL\s+NETO|TOTAL\s+FINAL|TOTAL\s+USD)\s*(?:\([^)]+\))?\s*\$?\s*([\d,]+\.\d{2})",
+                r"(?<!SUB)(?:TOTAL\s+GENERAL|TOTAL\s+A\s+PAGAR|MONTO\s+TOTAL|GRAN\s+TOTAL|TOTAL\s+NETO|TOTAL\s+FINAL|TOTAL\s+USD|TOTAL\s+BS\.?|TOTAL)\b"
+                r"\s*(?:\([^)]+\))?\s*:?\s*(?:US\$|USD|VES|BS\.?|\$)?\s*([\d.,]+)",
                 sanitized_text,
                 re.I,
             )
             if tot_match:
+                header_total_fragments.append(tot_match.group(0))
                 declared_total = parse_decimal(tot_match.group(1))
+
+        detected_currency = _detect_document_currency(
+            sanitized_text, " ".join(header_total_fragments)
+        )
+        if detected_currency != "USD":
+            line_items = [
+                it.model_copy(update={"currency": detected_currency})
+                for it in line_items
+            ]
 
         return {
             "provider_name": provider_name,
             "provider_rif": provider_rif,
             "provider_city": provider_city,
             "reference_code": reference_code,
+            "currency": detected_currency,
             "declared_total": declared_total,
             "warranty": warranty,
             "payment_terms": payment_terms,
             "notes": notes,
             "line_items": line_items,
         }
+
+    @staticmethod
+    def _find_xlsx_header(ws: Any) -> tuple[int | None, dict[str, int], str]:
+        """Detecta fila de encabezados y columnas flexibles en una hoja Excel."""
+        for r_idx in range(1, ws.max_row + 1):
+            row_vals = [
+                str(ws.cell(row=r_idx, column=c_idx).value or "").strip()
+                for c_idx in range(1, ws.max_column + 1)
+            ]
+            joined_lower = " ".join(v.lower() for v in row_vals)
+            has_item = any(
+                k in joined_lower
+                for k in ("ítem", "item", "descrip", "concepto", "producto", "servicio", "equipo", "componente")
+            )
+            has_qty = any(k in joined_lower for k in ("cant", "qty", "unid"))
+            has_money = any(
+                k in joined_lower
+                for k in ("subtotal", "importe", "total", "precio", "monto")
+            )
+            if has_item and has_qty and has_money:
+                col_map: dict[str, int] = {}
+                for c_idx, val in enumerate(row_vals, start=1):
+                    vl = val.lower()
+                    if "item" not in col_map and any(
+                        k in vl for k in ("ítem", "item", "descrip", "concepto", "producto", "servicio", "equipo")
+                    ):
+                        col_map["item"] = c_idx
+                    elif "spec" not in col_map and any(
+                        k in vl for k in ("especif", "detalle", "caracter", "técnic", "tecnic")
+                    ):
+                        col_map["spec"] = c_idx
+                    elif "qty" not in col_map and any(k in vl for k in ("cant", "qty", "unid")):
+                        col_map["qty"] = c_idx
+                    elif "unit" not in col_map and any(
+                        k in vl for k in ("unit", "precio", "p.u")
+                    ):
+                        col_map["unit"] = c_idx
+                    elif any(k in vl for k in ("subtotal", "importe", "total", "monto")):
+                        col_map["subtotal"] = c_idx
+                if "item" in col_map and "qty" in col_map and (
+                    "unit" in col_map or "subtotal" in col_map
+                ):
+                    return r_idx, col_map, " ".join(row_vals)
+        return None, {}, ""
 
     def _ingest_xlsx(
         self,
@@ -708,7 +983,19 @@ class MultimodalIngestor:
             ]
             if not visible_sheets:
                 raise IngestionError(f"El archivo '{filename}' no tiene hojas visibles.")
+
             ws_f = visible_sheets[0]
+            header_row: int | None = None
+            col_map: dict[str, int] = {}
+            header_line_text = ""
+            for cand_ws in visible_sheets:
+                h_row, c_map, h_txt = self._find_xlsx_header(cand_ws)
+                if h_row is not None:
+                    ws_f = cand_ws
+                    header_row = h_row
+                    col_map = c_map
+                    header_line_text = h_txt
+                    break
             ws_v = wb_values[ws_f.title]
 
             resolved_cache: dict[str, Decimal] = {}
@@ -739,13 +1026,16 @@ class MultimodalIngestor:
                 raw_v = ws_v.cell(row=row_idx, column=col_idx).value
                 cached_dec = parse_decimal(raw_v)
                 if isinstance(raw_f, str) and raw_f.strip().startswith("="):
-                    computed = resolve_cell(coord)
+                    try:
+                        computed = resolve_cell(coord)
+                    except (IngestionError, ValueError, SyntaxError, ZeroDivisionError, KeyError):
+                        computed = cached_dec if cached_dec is not None else Decimal("0")
                     declared = cached_dec if cached_dec is not None else computed
                     return declared, computed, raw_f.strip()
                 direct = parse_decimal(raw_f)
                 return direct, direct, None
 
-            # Metadatos de cabecera y notas
+            # Metadatos de cabecera y notas (recopilar también de hoja 1 si tabla está en otra hoja)
             all_rows_text: list[str] = []
             provider_name = ""
             provider_rif = ""
@@ -754,80 +1044,63 @@ class MultimodalIngestor:
             warranty = ""
             payment_terms = ""
             notes = ""
+            total_row_text = ""
 
-            title_cell = str(ws_f.cell(row=1, column=1).value or "").strip()
-            if title_cell:
-                ref_m = _REF_RE.search(title_cell)
-                if ref_m:
-                    reference_code = ref_m.group(1).upper()
-                name_part = re.sub(
-                    r"^COTIZACI[ÓO]N\s*[—–-]*\s*", "", title_cell, flags=re.I
-                )
-                name_part = re.sub(r"\(REF[^)]*\)", "", name_part, flags=re.I).strip()
-                provider_name = name_part
+            meta_sheets = [ws_f] if ws_f == visible_sheets[0] else [visible_sheets[0], ws_f]
+            for m_ws in meta_sheets:
+                t_cell = str(m_ws.cell(row=1, column=1).value or "").strip()
+                if t_cell and not provider_name:
+                    ref_m = _REF_RE.search(t_cell)
+                    if ref_m:
+                        reference_code = ref_m.group(1).upper()
+                    name_part = re.sub(
+                        r"^COTIZACI[ÓO]N\s*[—–-]*\s*", "", t_cell, flags=re.I
+                    )
+                    name_part = re.sub(r"\(REF[^)]*\)", "", name_part, flags=re.I).strip()
+                    provider_name = name_part
 
-            header_row: int | None = None
-            col_map: dict[str, int] = {}
+                for r_idx in range(1, m_ws.max_row + 1):
+                    row_vals = [
+                        str(m_ws.cell(row=r_idx, column=c_idx).value or "").strip()
+                        for c_idx in range(1, m_ws.max_column + 1)
+                    ]
+                    non_empty = [v for v in row_vals if v]
+                    if non_empty:
+                        all_rows_text.append(" | ".join(non_empty))
 
-            for r_idx in range(1, ws_f.max_row + 1):
-                row_vals = [
-                    str(ws_f.cell(row=r_idx, column=c_idx).value or "").strip()
-                    for c_idx in range(1, ws_f.max_column + 1)
-                ]
-                non_empty = [v for v in row_vals if v]
-                if non_empty:
-                    all_rows_text.append(" | ".join(non_empty))
-
-                joined_lower = " ".join(v.lower() for v in row_vals)
-                if header_row is None and (
-                    ("ítem" in joined_lower or "item" in joined_lower)
-                    and ("cant" in joined_lower)
-                    and ("subtotal" in joined_lower)
-                ):
-                    header_row = r_idx
-                    for c_idx, val in enumerate(row_vals, start=1):
-                        vl = val.lower()
-                        if "ítem" in vl or "item" in vl:
-                            col_map["item"] = c_idx
-                        elif "especif" in vl or "detalle" in vl:
-                            col_map["spec"] = c_idx
-                        elif "cant" in vl:
-                            col_map["qty"] = c_idx
-                        elif "unit" in vl or "precio" in vl:
-                            col_map["unit"] = c_idx
-                        elif "subtotal" in vl or "importe" in vl:
-                            col_map["subtotal"] = c_idx
-                    continue
-
-                if len(row_vals) >= 2:
-                    k_lower = row_vals[0].lower()
-                    val_b = row_vals[1]
-                    if re.search(r"\brif\b", k_lower):
-                        m_rif = _RIF_RE.search(val_b)
-                        if m_rif:
-                            provider_rif = m_rif.group(1).upper()
-                        if "|" in val_b:
-                            provider_city = val_b.split("|", 1)[1].strip()
-                    elif "garant" in k_lower:
-                        warranty = val_b
-                    elif "pago" in k_lower or "nota" in k_lower:
-                        notes = val_b
-                        if "/" in val_b:
-                            payment_terms = val_b.split("|", 1)[0].strip()
+                    if len(row_vals) >= 2:
+                        k_lower = row_vals[0].lower()
+                        val_b = row_vals[1]
+                        if re.search(r"\brif\b", k_lower) and not provider_rif:
+                            m_rif = _RIF_RE.search(val_b)
+                            if m_rif:
+                                provider_rif = m_rif.group(1).upper()
+                            if "|" in val_b:
+                                provider_city = val_b.split("|", 1)[1].strip()
+                        elif "garant" in k_lower and not warranty:
+                            warranty = val_b
+                        elif ("pago" in k_lower or "nota" in k_lower) and not notes:
+                            notes = val_b
+                            if "/" in val_b:
+                                payment_terms = val_b.split("|", 1)[0].strip()
 
             line_items: list[LineItem] = []
             declared_total: Decimal | None = None
 
             if header_row is not None:
                 c_item = col_map.get("item", 1)
-                c_spec = col_map.get("spec", 2)
-                c_qty = col_map.get("qty", 3)
-                c_unit = col_map.get("unit", 4)
-                c_sub = col_map.get("subtotal", 5)
+                c_spec = col_map.get("spec")
+                c_qty = col_map.get("qty", 3 if c_spec else 2)
+                c_unit = col_map.get("unit", c_qty + 1)
+                c_sub = col_map.get("subtotal", c_unit + 1)
 
                 for r_idx in range(header_row + 1, ws_f.max_row + 1):
                     item_txt = str(ws_f.cell(row=r_idx, column=c_item).value or "").strip()
-                    spec_txt = str(ws_f.cell(row=r_idx, column=c_spec).value or "").strip()
+                    spec_txt = (
+                        str(ws_f.cell(row=r_idx, column=c_spec).value or "").strip()
+                        if c_spec is not None
+                        else ""
+                    )
                     unit_label = str(ws_f.cell(row=r_idx, column=c_unit).value or "").strip()
                     row_joined = f"{item_txt} {spec_txt} {unit_label}".lower()
 
@@ -839,17 +1112,22 @@ class MultimodalIngestor:
                             "total",
                             "total general",
                             "total general (usd)",
+                            "total general (bs.)",
+                            "total general (bs)",
                             "total a pagar",
                             "monto total",
                             "gran total",
                             "total neto",
                             "total usd",
+                            "total bs",
+                            "total bs.",
                         }
                         or item_low.startswith("total general")
                         or item_low.startswith("total a pagar")
                         or item_low.startswith("monto total")
                     )
                     if is_total_row:
+                        total_row_text = row_joined
                         dec_tot, comp_tot, _ = cell_evaluated(r_idx, c_sub)
                         if dec_tot is None and comp_tot is None:
                             for scan_c in range(c_unit, ws_f.max_column + 1):
@@ -884,6 +1162,16 @@ class MultimodalIngestor:
             wb_formulas.close()
             wb_values.close()
 
+        full_xlsx_text = report.sanitized_text or sanitize_text("\n".join(all_rows_text))
+        detected_currency = _detect_document_currency(
+            full_xlsx_text, f"{header_line_text} {total_row_text}"
+        )
+        if detected_currency != "USD":
+            line_items = [
+                it.model_copy(update={"currency": detected_currency})
+                for it in line_items
+            ]
+
         return IngestedProposal(
             proposal_id=proposal_id,
             filename=filename,
@@ -894,13 +1182,13 @@ class MultimodalIngestor:
             provider_rif=provider_rif,
             provider_city=provider_city,
             reference_code=reference_code,
-            currency="USD",
+            currency=detected_currency,
             line_items=line_items,
             declared_total=declared_total,
             warranty=sanitize_text(warranty),
             payment_terms=sanitize_text(payment_terms),
             notes=sanitize_text(notes),
-            visible_text=report.sanitized_text or sanitize_text("\n".join(all_rows_text)),
+            visible_text=full_xlsx_text,
             injection_report=report,
             vision_status="not_needed",
         )

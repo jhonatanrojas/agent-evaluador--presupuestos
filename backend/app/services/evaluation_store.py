@@ -98,6 +98,7 @@ class EvaluationJob:
     report_vault_path: str | None = None
     _report_cache: dict[str, Any] | None = None
     _seq: int = 0
+    _task: asyncio.Task[Any] | None = field(default=None, repr=False)
 
 
 class EvaluationManager:
@@ -125,6 +126,7 @@ class EvaluationManager:
         self.financial_normalizer = FinancialNormalizer()
         self.projects: dict[str, ProjectRecord] = {}
         self.jobs: dict[str, EvaluationJob] = {}
+        self._active_tasks: set[asyncio.Task[Any]] = set()
         self._load_persisted_state()
 
     def _load_persisted_state(self) -> None:
@@ -356,7 +358,10 @@ class EvaluationManager:
             resource_id=evaluation_id,
             details={"project_id": project_id, "proposals_count": len(project.uploaded_proposals)},
         )
-        asyncio.create_task(self._run_job(job))
+        task = asyncio.create_task(self._run_job(job))
+        job._task = task
+        self._active_tasks.add(task)
+        task.add_done_callback(self._active_tasks.discard)
         return job
 
     def transition_project_status(
@@ -641,60 +646,148 @@ class EvaluationManager:
                 event_callback=_graph_event_callback,
             )
 
+            from collections import Counter
+
+            stem_counts = Counter(
+                Path(r.filename).stem for r in project.uploaded_proposals
+            )
+
             async def _process_ref(ref: UploadedProposalRef) -> ProposalEvaluation:
                 nonlocal completed_count
-                async with sem:
-                    raw_bytes = self.vault.load_encrypted_file(ref.vault_blob_path)
-                    state = await orchestrator.run_proposal(
-                        raw_bytes=raw_bytes,
-                        filename=ref.filename,
-                        project=project.project_requirement,
-                        project_location=project.location,
-                        bcv_rate=bcv_rate,
-                        enable_llm_tool_loop=job.use_llm_crosscheck,
+                stem = Path(ref.filename).stem
+                unique_id = (
+                    f"{stem}_{Path(ref.filename).suffix.lstrip('.').lower()}"
+                    if stem_counts[stem] > 1
+                    else stem
+                )
+                try:
+                    async with sem:
+                        raw_bytes = self.vault.load_encrypted_file(ref.vault_blob_path)
+                        state = await orchestrator.run_proposal(
+                            raw_bytes=raw_bytes,
+                            filename=ref.filename,
+                            project=project.project_requirement,
+                            project_location=project.location,
+                            bcv_rate=bcv_rate,
+                            enable_llm_tool_loop=job.use_llm_crosscheck,
+                        )
+                        assert state.proposal is not None
+                        assert state.evaluation is not None
+                        prop = state.proposal
+                        ev = state.evaluation
+                        if unique_id != prop.proposal_id:
+                            prop = prop.model_copy(update={"proposal_id": unique_id})
+                            ev = ev.model_copy(update={"proposal_id": unique_id})
+                        ingested_by_id[prop.proposal_id] = prop
+                        raw_files_by_id[prop.proposal_id] = (ref.filename, raw_bytes)
+                        agent_states_by_id[prop.proposal_id] = {
+                            "transitions": list(state.transitions),
+                            "tool_calls": list(state.tool_calls_log),
+                            "ocr_reverification_used": state.ocr_retries > 0,
+                            "ocr_reverification_improved": state.ocr_reverification_improved,
+                            "llm_tool_calls_count": state.llm_tool_calls_count,
+                            "agent_reasoning": state.agent_reasoning,
+                        }
+                except Exception as exc:
+                    from app.models.audit import (
+                        ArithmeticCheckResult,
+                        AuditIssue,
+                        FinancialBreakdown,
+                        HardwareCompatibilityResult,
+                        PowerCapacityResult,
+                        ScopeCheckResult,
+                        TechnicalScoreBreakdown,
                     )
-                    assert state.proposal is not None
-                    assert state.evaluation is not None
-                    prop = state.proposal
-                    ev = state.evaluation
-                    ingested_by_id[prop.proposal_id] = prop
-                    raw_files_by_id[prop.proposal_id] = (ref.filename, raw_bytes)
-                    agent_states_by_id[prop.proposal_id] = {
-                        "transitions": list(state.transitions),
-                        "tool_calls": list(state.tool_calls_log),
-                        "ocr_reverification_used": state.ocr_retries > 0,
-                        "ocr_reverification_improved": state.ocr_reverification_improved,
-                        "llm_tool_calls_count": state.llm_tool_calls_count,
-                        "agent_reasoning": state.agent_reasoning,
-                    }
 
-                    completed_count += 1
-                    processed_timestamps.append({"archivo": ref.filename, "hora": _now_iso()})
-                    pct = min(88, 30 + int((completed_count / max(1, total)) * 58))
+                    ev = ProposalEvaluation(
+                        proposal_id=unique_id,
+                        filename=ref.filename,
+                        provider_name=unique_id,
+                        status="discarded",
+                        discard_reasons=[
+                            AuditIssue(
+                                code="incomplete_scope",
+                                severity="discard",
+                                title="Error procesando documento",
+                                detail=f"No se pudo procesar '{ref.filename}': {str(exc)[:180]}",
+                            )
+                        ],
+                        arithmetic=ArithmeticCheckResult(
+                            passed=False,
+                            sum_of_subtotals=Decimal("0.00"),
+                            declared_total=None,
+                            difference=Decimal("0.00"),
+                        ),
+                        scope=ScopeCheckResult(
+                            passed=False,
+                            missing_items=["Documento ilegible o corrupto"],
+                        ),
+                        hardware=HardwareCompatibilityResult(passed=False),
+                        power=PowerCapacityResult(passed=False, estimated_pc_watts=0),
+                        financial=FinancialBreakdown(
+                            currency_original="USD",
+                            bcv_rate_usd_ves=bcv_rate,
+                            declared_total_usd=Decimal("0.00"),
+                            validated_subtotal_usd=Decimal("0.00"),
+                            tco_usd=Decimal("0.00"),
+                            tco_ves=Decimal("0.00"),
+                        ),
+                        technical_score=TechnicalScoreBreakdown(),
+                        dictamen_summary=f"DESCARTADA: error procesando {ref.filename}.",
+                    )
                     self._emit_event(
                         job,
                         event_type="trace",
                         stage="audit",
-                        level="warning" if ev.status == "discarded" else "success",
-                        proposal_id=prop.proposal_id,
-                        message=(
-                            f"Auditoría de {ev.provider_name}: "
-                            + (
-                                f"VÁLIDA (TCO ${ev.financial.tco_usd:,.2f})"
-                                if ev.status == "valid"
-                                else f"DESCARTADA ({len(ev.discard_reasons)} causa(s))"
-                            )
-                        ),
-                        progress_pct=pct,
-                        details={"completed": completed_count, "total": total},
+                        level="alert",
+                        proposal_id=unique_id,
+                        message=f"Fallo aislado procesando '{ref.filename}': marcada como descartada ({type(exc).__name__}).",
+                        progress_pct=_progress_for_stage("audit", completed_count),
                     )
-                    return ev
+
+                completed_count += 1
+                processed_timestamps.append({"archivo": ref.filename, "hora": _now_iso()})
+                pct = min(88, 30 + int((completed_count / max(1, total)) * 58))
+                self._emit_event(
+                    job,
+                    event_type="trace",
+                    stage="audit",
+                    level="warning" if ev.status == "discarded" else "success",
+                    proposal_id=ev.proposal_id,
+                    message=(
+                        f"Auditoría de {ev.provider_name}: "
+                        + (
+                            f"VÁLIDA (TCO ${ev.financial.tco_usd:,.2f})"
+                            if ev.status == "valid"
+                            else f"DESCARTADA ({len(ev.discard_reasons)} causa(s))"
+                        )
+                    ),
+                    progress_pct=pct,
+                    details={"completed": completed_count, "total": total},
+                )
+                return ev
 
             evaluations = list(
                 await asyncio.gather(*(_process_ref(r) for r in project.uploaded_proposals))
             )
 
             ranked = ranker.rank_evaluations(evaluations)
+            if (
+                (job.enable_live_web or job.use_llm_crosscheck)
+                and self.openrouter_client is not None
+                and self.openrouter_client.is_configured()
+            ):
+                valid_evs = [ev for ev in ranked if ev.status == "valid"]
+                discarded_evs = [ev for ev in ranked if ev.status != "valid"]
+                if len(valid_evs) >= 2:
+                    refined_valid = await ranker.refine_valid_order_with_llm(
+                        valid=valid_evs,
+                        project=project.project_requirement,
+                        openrouter_client=self.openrouter_client,
+                    )
+                    ranked = ranker.finalize_ranked_order(
+                        refined_valid, discarded_evs
+                    )
             self._emit_event(
                 job,
                 event_type="trace",

@@ -377,3 +377,250 @@ def test_web_salida_json_endpoint_persisted_and_auto_write(tmp_path: Path) -> No
     dl_payload = dl_res.json()
     assert validate_salida_payload(dl_payload) == []
     assert dl_payload["ranking"] == auto_payload["ranking"]
+
+
+@pytest.mark.asyncio
+async def test_generalized_non_lab_and_custom_lab_project_scope(tmp_path: Path) -> None:
+    import pymupdf as fitz
+
+    from app.models.proposal import ProjectRequirement
+
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    ingestor = MultimodalIngestor(vault=vault)
+    auditor = DeterministicAuditor()
+
+    # A. Proyecto nuevo de otro rubro (5 servidores rack): no debe exigir 10 estudiantes + 1 docente
+    other_project = ProjectRequirement(
+        title="Adquisición de 5 Servidores Rack",
+        institution="Centro de Datos",
+        location="Caracas",
+        visible_text="Proyecto: Adquisición e instalación de 5 servidores rack 2U para centro de datos.",
+        vault_blob_path="projects/demo.pdf",
+        sha256="a" * 64,
+    )
+    server_prop = IngestedProposal(
+        proposal_id="P_Servidores",
+        filename="P_Servidores.pdf",
+        source_format="pdf",
+        sha256="b" * 64,
+        vault_blob_path="proposals/P_Servidores.enc",
+        provider_name="Servidores VE C.A.",
+        currency="USD",
+        line_items=[
+            LineItem(
+                item_name="Servidor Rack 2U Xeon",
+                specification="2x Xeon Silver, 128GB ECC, 4TB NVMe",
+                quantity=Decimal("5"),
+                unit_price=Decimal("3200.00"),
+                declared_subtotal=Decimal("16000.00"),
+                computed_subtotal=Decimal("16000.00"),
+                currency="USD",
+            )
+        ],
+        declared_total=Decimal("16000.00"),
+        visible_text="Servidores VE C.A. Incluye instalación y puesta en marcha en centro de datos.",
+        injection_report=InjectionReport(),
+    )
+    scope_other = auditor.check_scope(server_prop, other_project)
+    assert scope_other.passed is True, scope_other.missing_items
+
+    # B. Proyecto de laboratorio con cantidades distintas (15 estudiantes + 2 docentes) en PDF
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (50, 72),
+        "Ministerio Demo\nValencia, Carabobo\nProyecto: Laboratorio 15+2\n"
+        "Se requieren quince (15) computadoras completas para estudiantes y dos (2) equipos para docentes.",
+    )
+    proj_bytes = doc.tobytes()
+    doc.close()
+
+    custom_proj = await ingestor.ingest_project_pdf(proj_bytes, filename="proyecto_15_2.pdf")
+    assert custom_proj.student_stations_required == 15
+    assert custom_proj.teacher_stations_required == 2
+
+    lab_10_prop = _make_valid_proposal(
+        "P_Lab10",
+        "Lab10 C.A.",
+        "Ryzen 5 7600, 16GB DDR5, RTX 4060",
+        Decimal("1300.00"),
+        "Ryzen 7 7700, 32GB DDR5, RTX 4060",
+        Decimal("1600.00"),
+        "Monitor 24 IPS, Teclado K120, Ratón M100, UPS APC 1200VA/650W",
+    )
+    scope_custom_fail = auditor.check_scope(lab_10_prop, custom_proj)
+    assert scope_custom_fail.passed is False
+    assert any("10/15" in m for m in scope_custom_fail.missing_items)
+    assert any("1/2" in m for m in scope_custom_fail.missing_items)
+
+
+@pytest.mark.asyncio
+async def test_ves_currency_multisheet_4col_xlsx_and_multipage_borderless_pdf(
+    tmp_path: Path,
+) -> None:
+    import pymupdf as fitz
+
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+
+    # A. XLSX multi-hoja (Hoja 1 carátula, Hoja 2 presupuesto 4 columnas en Bs. + SUBTOTAL(9,...) + PRODUCT)
+    wb = openpyxl.Workbook()
+    cover = wb.active
+    cover.title = "Portada"
+    cover["A1"] = "COTIZACIÓN — SUMINISTROS CARACAS C.A. (REF-8820)"
+    cover["A2"] = "RIF:"
+    cover["B2"] = "J-40123456-7 | Caracas"
+    cover["A3"] = "Garantía:"
+    cover["B3"] = "24 meses en sitio"
+
+    ws2 = wb.create_sheet("Presupuesto")
+    ws2.append(["Descripción", "Cantidad", "Precio Unitario (Bs.)", "Total (Bs.)"])
+    ws2.append(["Servidor Rack 2U", 2, 150000, "=PRODUCT(B2,C2)"])
+    ws2.append(["Instalación en sitio", 1, 25000, "=B3*C3"])
+    ws2.append(["TOTAL GENERAL (Bs.)", "", "", "=SUBTOTAL(9, D2:D3)"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    ingestor_plain = MultimodalIngestor(vault=vault)
+    xlsx_prop = await ingestor_plain.ingest_proposal(
+        buf.getvalue(), filename="Propuesta_MultiSheet_VES.xlsx"
+    )
+    assert xlsx_prop.currency == "VES"
+    assert len(xlsx_prop.line_items) == 2
+    assert xlsx_prop.line_items[0].currency == "VES"
+    assert xlsx_prop.line_items[0].computed_subtotal == Decimal("300000")
+    assert xlsx_prop.declared_total == Decimal("325000")
+
+    fin_ves = FinancialNormalizer().normalize_proposal(
+        xlsx_prop, bcv_rate_usd_ves=Decimal("50.00")
+    )
+    assert fin_ves.tco_ves == Decimal("325000.00")
+    assert fin_ves.tco_usd == Decimal("6500.00")
+
+    # B. PDF digital sin bordes en Bs. -> fallback estructurado LLM
+    doc_text = fitz.open()
+    p1 = doc_text.new_page()
+    p1.insert_text(
+        (50, 72),
+        "Proveedor Digital Sin Bordes C.A.\n"
+        "RIF: J-50000111-2 | Caracas\n"
+        "Detalle de oferta en Bolívares:\n"
+        "- 5x Workstation Ryzen 7 7700 RTX 4060 a Bs. 65.000,00 cada una\n"
+        "- Instalación en sitio Bs. 15.000,00\n"
+        "TOTAL A PAGAR: Bs. 340.000,00",
+    )
+    borderless_pdf = doc_text.tobytes()
+    doc_text.close()
+
+    llm_text_client = OpenRouterClient(
+        api_key="sk-or-v1-test-key",
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "provider_name": "Proveedor Digital Sin Bordes C.A.",
+                                        "currency": "VES",
+                                        "declared_total": 340000,
+                                        "line_items": [
+                                            {
+                                                "item_name": "Workstation Ryzen 7",
+                                                "specification": "Ryzen 7 7700 RTX 4060",
+                                                "quantity": 5,
+                                                "unit_price": 65000,
+                                                "declared_subtotal": 325000,
+                                                "currency": "VES",
+                                            },
+                                            {
+                                                "item_name": "Instalación",
+                                                "specification": "En sitio",
+                                                "quantity": 1,
+                                                "unit_price": 15000,
+                                                "declared_subtotal": 15000,
+                                                "currency": "VES",
+                                            },
+                                        ],
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+        ),
+    )
+    ingestor_llm = MultimodalIngestor(vault=vault, openrouter_client=llm_text_client)
+    pdf_ves_prop = await ingestor_llm.ingest_proposal(
+        borderless_pdf, filename="Propuesta_SinBordes_VES.pdf"
+    )
+    assert pdf_ves_prop.currency == "VES"
+    assert pdf_ves_prop.declared_total == Decimal("340000")
+    assert len(pdf_ves_prop.line_items) == 2
+
+    # C. PDF escaneado multipágina (página 1 con ítems, página 2 con total y garantía)
+    doc_scan = fitz.open()
+    for _ in range(2):
+        pg = doc_scan.new_page(width=200, height=120)
+        pg.draw_rect(fitz.Rect(10, 10, 190, 110), color=(0, 0, 0), width=1.5)
+    scan_2p_bytes = doc_scan.tobytes()
+    doc_scan.close()
+
+    call_idx = 0
+
+    def _scan_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx == 1:
+            payload = {
+                "provider_name": "Escaneado Multipágina C.A.",
+                "currency": "USD",
+                "declared_total": None,
+                "line_items": [
+                    {
+                        "item_name": "Equipo Servidor",
+                        "specification": "Xeon Silver",
+                        "quantity": 2,
+                        "unit_price": 2000,
+                        "declared_subtotal": 4000,
+                        "currency": "USD",
+                    }
+                ],
+                "transcription": "Página 1: 2x Equipo Servidor $2,000",
+            }
+        else:
+            payload = {
+                "provider_name": "",
+                "currency": "USD",
+                "declared_total": 4000,
+                "warranty": "24 meses en sitio",
+                "notes": "Entrega incluida en Caracas",
+                "line_items": [],
+                "transcription": "Página 2: Total $4,000 | Garantía 24 meses",
+            }
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": json.dumps(payload)}}]}
+        )
+
+    ingestor_scan = MultimodalIngestor(
+        vault=vault,
+        openrouter_client=OpenRouterClient(
+            api_key="sk-or-v1-test-key", transport=httpx.MockTransport(_scan_handler)
+        ),
+    )
+    scan_prop = await ingestor_scan.ingest_proposal(
+        scan_2p_bytes, filename="Propuesta_Escaneada_2P.pdf"
+    )
+    assert call_idx == 2
+    assert scan_prop.provider_name == "Escaneado Multipágina C.A."
+    assert scan_prop.declared_total == Decimal("4000")
+    assert "24 meses" in scan_prop.warranty
+    assert len(scan_prop.line_items) == 1
