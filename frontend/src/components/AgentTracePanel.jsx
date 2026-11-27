@@ -144,6 +144,7 @@ export function AgentTracePanel({
     alertEventsCount,
     graphToolEventsCount,
     filteredEvents,
+    hasError,
   } = useMemo(() => {
     let maxCompleted = 0;
     let totalFound = totalProposals || report?.summary?.total || 0;
