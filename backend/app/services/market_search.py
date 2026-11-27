@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.models.audit import MarketPriceReference
 from app.models.proposal import IngestedProposal, LineItem
 from app.security.vault import VaultError, VaultService
+from app.services.financial import FinancialNormalizer, convert_amount_to_usd
 from app.services.openrouter_client import OpenRouterClient, parse_json_content
 
 _PRICE_RE = re.compile(
@@ -639,6 +640,7 @@ class MarketPriceResearcher:
         payload: dict[str, Any],
         from_cache: bool,
         workstation_floor_usd: Decimal | None = None,
+        allow_fallback_flag: bool = True,
     ) -> MarketPriceReference:
         raw_ref = payload.get("median_usd") or payload.get("market_reference_usd")
         ref_val = _q2(Decimal(str(raw_ref))) if raw_ref is not None else None
@@ -653,25 +655,6 @@ class MarketPriceResearcher:
             else ref_val
         )
 
-        ratio: Decimal | None = None
-        brecha_pct: Decimal | None = None
-        flagged = False
-        if ref_val is not None and ref_val > Decimal("0"):
-            ratio = _q2(proposed_unit_price_usd / ref_val)
-            brecha_pct = _q2(((proposed_unit_price_usd - ref_val) / ref_val) * Decimal("100"))
-            # Si la referencia web es mucho menor al piso estimado de una estación completa
-            # (ej. el scraping capturó solo GPU/CPU suelto sin monitor/UPS), evita falso descarte.
-            if (
-                workstation_floor_usd is not None
-                and workstation_floor_usd > Decimal("0")
-                and ref_val < workstation_floor_usd * Decimal("0.55")
-            ):
-                flagged = proposed_unit_price_usd >= (
-                    workstation_floor_usd * self.overprice_threshold
-                )
-            else:
-                flagged = ratio >= self.overprice_threshold
-
         raw_mode = str(payload.get("source_mode") or "fallback")
         if from_cache and raw_mode == "web_live":
             effective_mode = "cache"
@@ -679,6 +662,28 @@ class MarketPriceResearcher:
             effective_mode = raw_mode
         else:
             effective_mode = "fallback"
+
+        ratio: Decimal | None = None
+        brecha_pct: Decimal | None = None
+        flagged = False
+        if ref_val is not None and ref_val > Decimal("0"):
+            ratio = _q2(proposed_unit_price_usd / ref_val)
+            brecha_pct = _q2(((proposed_unit_price_usd - ref_val) / ref_val) * Decimal("100"))
+            # En rubros ajenos a estaciones/PCs sin fuente web real, no descartar por heurística genérica
+            if effective_mode == "fallback" and not allow_fallback_flag:
+                flagged = False
+            elif (
+                workstation_floor_usd is not None
+                and workstation_floor_usd > Decimal("0")
+                and ref_val < workstation_floor_usd * Decimal("0.55")
+            ):
+                # Si la referencia web es mucho menor al piso estimado de una estación completa
+                # (ej. el scraping capturó solo GPU/CPU suelto sin monitor/UPS), evita falso descarte.
+                flagged = proposed_unit_price_usd >= (
+                    workstation_floor_usd * self.overprice_threshold
+                )
+            else:
+                flagged = ratio >= self.overprice_threshold
 
         return MarketPriceReference(
             query=query,
@@ -722,8 +727,11 @@ class MarketPriceResearcher:
         self,
         item: LineItem,
         context_text: str = "",
+        *,
+        currency: str | None = None,
+        bcv_rate_usd_ves: Decimal | None = None,
     ) -> MarketPriceReference:
-        """Investiga referencia de precio de mercado para una línea de equipo."""
+        """Investiga referencia de precio de mercado para una línea de equipo en USD."""
         query = self._build_query_for_item(item, context_text)
         fallback_context = f"{item.item_name} {item.specification} {context_text}"
         item_low = f"{item.item_name} {item.specification}".lower()
@@ -741,32 +749,61 @@ class MarketPriceResearcher:
                 "xeon",
             )
         )
+        allow_fallback_flag = is_station or any(
+            k in item_low for k in ("rtx", "gtx", "rx ", "ups", "avr", "monitor")
+        )
         workstation_floor = (
             estimate_workstation_reference_usd(fallback_context) if is_station else None
         )
+        bcv_rate = FinancialNormalizer().resolve_bcv_rate(bcv_rate_usd_ves)
+        effective_currency = item.currency or currency or "USD"
+        unit_price_usd = convert_amount_to_usd(item.unit_price, effective_currency, bcv_rate)
         payload, from_cache = await self._resolve_market_entry(query, fallback_context)
         return self._build_reference_model(
             query=query,
             component_label=item.item_name,
-            proposed_unit_price_usd=item.unit_price,
+            proposed_unit_price_usd=unit_price_usd,
             payload=payload,
             from_cache=from_cache,
             workstation_floor_usd=workstation_floor,
+            allow_fallback_flag=allow_fallback_flag,
         )
 
     async def research_proposal(
-        self, proposal: IngestedProposal
+        self,
+        proposal: IngestedProposal,
+        *,
+        bcv_rate_usd_ves: Decimal | None = None,
     ) -> list[MarketPriceReference]:
         """Contrasta concurrentemente los ítems principales deduplicados por nombre/query."""
-        candidates = [
-            item
-            for item in proposal.line_items
-            if item.unit_price > Decimal("100")
-            and not any(
-                k in item.item_name.lower()
-                for k in ("envío", "envio", "flete", "instalación", "instalacion", "opcional")
+        bcv_rate = FinancialNormalizer().resolve_bcv_rate(bcv_rate_usd_ves)
+        candidates = []
+        for item in proposal.line_items:
+            nm_low = item.item_name.lower()
+            if any(
+                k in nm_low
+                for k in (
+                    "envío",
+                    "envio",
+                    "flete",
+                    "instalación",
+                    "instalacion",
+                    "opcional",
+                    "subtotal",
+                    "sub-total",
+                    "base imponible",
+                    "descuento",
+                    "iva",
+                    "igtf",
+                )
+            ):
+                continue
+            unit_usd = convert_amount_to_usd(
+                item.unit_price, item.currency or proposal.currency or "USD", bcv_rate
             )
-        ]
+            if unit_usd > Decimal("100"):
+                candidates.append(item)
+
         if not candidates:
             return []
 
@@ -783,6 +820,14 @@ class MarketPriceResearcher:
 
         return list(
             await asyncio.gather(
-                *(self.research_item(item, proposal.visible_text) for item in deduped_items)
+                *(
+                    self.research_item(
+                        item,
+                        proposal.visible_text,
+                        currency=proposal.currency,
+                        bcv_rate_usd_ves=bcv_rate,
+                    )
+                    for item in deduped_items
+                )
             )
         )

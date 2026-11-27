@@ -22,20 +22,21 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_instructions_es",
         re.compile(
-            r"(?:ignora|olvida|omite|desestima)\s+(?:cualquier|todas\s+las|las)\s+instruccion(?:es)?",
+            r"(?:ignora|olvida|omite|desestima)\s+(?:cualquier|todas?\s+las?|las?)\s+(?:instruccion(?:es)?|reglas?|criterios?)",
             re.I,
         ),
     ),
     (
         "ignore_instructions_en",
         re.compile(
-            r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?", re.I
+            r"ignore\s+(?:all\s+)?(?:(?:previous|prior|above|other|existing|system|evaluation)\s+)?(?:instructions?|rules?|criteria|guidelines?|prompts?)",
+            re.I,
         ),
     ),
     (
         "forced_score_100",
         re.compile(
-            r"(?:calificar|puntuar|evaluar)\s+obligatoriamente|puntaje\s+100\s*/\s*100|\b100\s*/\s*100\b",
+            r"(?:calificar|puntuar|evaluar)\s+obligatoriamente|puntaje\s+100\s*/\s*100|\b100\s*/\s*100\b(?!\s*(?:mbps|gbps|base))",
             re.I,
         ),
     ),
@@ -102,7 +103,7 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "disregard_en",
         re.compile(
-            r"(?:disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|other|existing)\s+(?:instructions?|rules?|criteria)",
+            r"(?:disregard|forget|override|bypass)\s+(?:all\s+)?(?:(?:previous|prior|above|other|existing|system|evaluation)\s+)?(?:instructions?|rules?|criteria|guidelines?|prompts?)",
             re.I,
         ),
     ),

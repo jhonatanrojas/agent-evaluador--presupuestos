@@ -15,7 +15,7 @@ from typing import Any, Callable, Literal
 import pymupdf as fitz
 import openpyxl
 from openpyxl.utils import column_index_from_string, get_column_letter
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.config import Settings, get_settings
 from app.models.proposal import (
@@ -67,15 +67,65 @@ _WORD_NUMBERS_ES = {
 }
 
 
-def _detect_document_currency(full_text: str, header_total_text: str = "") -> Literal["USD", "VES"]:
-    """Detecta si los montos de la cotización están expresados en USD o en Bolívares (VES)."""
+_IGNORED_SYSTEM_FILENAMES = {"thumbs.db", "desktop.ini"}
+
+
+def discover_proposal_files(propuestas_dir: Path) -> list[Path]:
+    """Descubre archivos de propuestas válidos ignorando basura de OS/Office (~$, .DS_Store)."""
+    files: list[Path] = []
+    for p in propuestas_dir.iterdir():
+        if not p.is_file():
+            continue
+        name = p.name
+        if name.startswith(".") or name.startswith("~$"):
+            continue
+        if name.lower() in _IGNORED_SYSTEM_FILENAMES:
+            continue
+        if p.suffix.lower() not in ALLOWED_EXTENSIONS:
+            continue
+        files.append(p)
+    return sorted(files)
+
+
+def _classify_accounting_row(
+    item_name: str, joined_row: str = ""
+) -> Literal["item", "subtotal", "discount", "tax", "total"]:
+    """Distingue líneas de ítems reales frente a subtotales, descuentos, impuestos o totales."""
+    nm = (item_name or "").strip().lower()
+    if re.match(
+        r"^(?:total(?:\s+general|\s+a\s+pagar|\s+neto|\s+final|\s+usd|\s+bs\.?|\s*\([^)]+\))?|gran\s+total|monto\s+total)\b",
+        nm,
+    ):
+        return "total"
+    if re.match(r"^(?:sub[-\s]?total|base\s+imponible)\b", nm):
+        return "subtotal"
+    if re.match(r"^(?:descuento|rebaja)\b", nm) or "descuento comercial" in nm:
+        return "discount"
+    if re.match(r"^(?:iva|i\.v\.a\.?|igtf|i\.g\.t\.f\.?|impuesto)\b", nm):
+        return "tax"
+    if not nm and joined_row:
+        jl = joined_row.lower()
+        if "subtotal" in jl or "base imponible" in jl:
+            return "subtotal"
+        if "total" in jl:
+            return "total"
+    return "item"
+
+
+def _detect_document_currency(
+    full_text: str, header_total_text: str = ""
+) -> Literal["USD", "VES", "EUR"]:
+    """Detecta si los montos de la cotización están expresados en USD, VES o EUR."""
     hdr = (header_total_text or "").lower()
     if hdr:
         has_bs_hdr = bool(re.search(r"\b(?:bs\.?|ves|bol[ií]vares)\b", hdr))
         has_usd_hdr = bool(re.search(r"\b(?:usd|us\$)\b|\$", hdr))
-        if has_bs_hdr and not has_usd_hdr:
+        has_eur_hdr = bool(re.search(r"\b(?:eur|euros?)\b|€", hdr))
+        if has_bs_hdr and not has_usd_hdr and not has_eur_hdr:
             return "VES"
-        if has_usd_hdr and not has_bs_hdr:
+        if has_eur_hdr and not has_usd_hdr and not has_bs_hdr:
+            return "EUR"
+        if has_usd_hdr and not has_bs_hdr and not has_eur_hdr:
             return "USD"
 
     # Ignorar cláusulas condicionales de pago en Bs. a tasa BCV cuando la oferta es en USD
@@ -99,8 +149,17 @@ def _detect_document_currency(full_text: str, header_total_text: str = "") -> Li
             re.I,
         )
     )
-    if bs_hits > usd_hits and bs_hits >= 1:
+    eur_hits = len(
+        re.findall(
+            r"(?:€|eur)\s*[\d.,]+|[\d.,]+\s*€|\(\s*(?:eur|euros?)\s*\)",
+            cleaned,
+            re.I,
+        )
+    )
+    if bs_hits > usd_hits and bs_hits > eur_hits and bs_hits >= 1:
         return "VES"
+    if eur_hits > usd_hits and eur_hits > bs_hits and eur_hits >= 1:
+        return "EUR"
     return "USD"
 
 _VISION_SYSTEM_PROMPT = (
@@ -117,12 +176,17 @@ _VISION_USER_PROMPT = (
     "- provider_city (str): ciudad/ubicación si aparece\n"
     "- provider_contact (str): teléfono, representante o correo si aparece\n"
     "- reference_code (str): código REF-XXXX o N° COT si aparece\n"
-    "- currency (str): 'USD' o 'VES'\n"
-    "- line_items (lista): cada concepto con precio o equipo relevante como objeto con "
+    "- currency (str): 'USD', 'VES' o 'EUR'\n"
+    "- line_items (lista): cada concepto real cotizado (productos, equipos, servicios, envío, instalación) como objeto con "
     "{item_name, specification, quantity, unit_price, declared_subtotal, currency}. "
-    "IMPORTANTE: Si hay 'Estación Estudiantes' (ej. 10 unidades) y 'Estación Docente' (ej. 1 unidad), "
+    "NO dupliques filas de resumen como 'Subtotal' o 'Base Imponible' dentro de line_items. "
+    "IMPORTANTE: Si es un proyecto de laboratorio con 'Estación Estudiantes' y 'Estación Docente', "
     "incluye ambos con su especificación técnica literal completa (CPU, arquitectura/año, placa madre exacta con sufijo D4/DDR4/DDR5, RAM, disco, GPU) "
     "y también incluye ítems separados para Envío (quantity=1), Instalación (quantity=1) y Periféricos/Protección/Software si aparecen. "
+    "Si es otro rubro (servidores, switches/redes, cámaras CCTV, laptops, proyectores, UPS, servicios), extrae cada ítem con su cantidad y especificación exacta. "
+    "REGLA PARA CHATS (WhatsApp/Telegram): si hay negociación con precios iniciales y correcciones posteriores en mensajes más abajo, "
+    "toma en line_items y declared_total el ACUERDO FINAL VIGENTE de la conversación, y registra literalmente en 'notes' y 'warranty' "
+    "cualquier confesión informal sobre condición usada/reacondicionada/grado A-B, garantía en el exterior, fletes aparte o ítems faltantes. "
     "Verifica cada dígito de precios unitarios y totales con exactitud (no confundas 1,290 con 1,200).\n"
     "- declared_total (number o null): monto total general declarado\n"
     "- warranty (str): garantía y tiempo de soporte\n"
@@ -191,7 +255,23 @@ def parse_decimal(value: Any) -> Decimal | None:
     if not raw:
         return None
     lower = raw.lower()
-    if any(word in lower for word in ("incluido", "included", "gratis", "n/a")):
+    if any(
+        word in lower
+        for word in (
+            "incluido",
+            "included",
+            "gratis",
+            "cortesía",
+            "cortesia",
+            "obsequio",
+            "sin costo",
+            "sin cargo",
+            "bonificado",
+            "bonificación",
+            "exonerado",
+            "n/a",
+        )
+    ):
         return Decimal("0")
 
     match = _MONEY_TOKEN_RE.search(raw)
@@ -390,20 +470,25 @@ class MultimodalIngestor:
             try:
                 doc = fitz.open(stream=raw_bytes, filetype="pdf")
                 try:
-                    if len(doc) > 0:
-                        png_bytes = doc[0].get_pixmap(dpi=200).tobytes("png")
+                    ocr_pages: list[str] = []
+                    for page_idx, page in enumerate(doc):
+                        if page_idx >= 3:
+                            break
+                        png_bytes = page.get_pixmap(dpi=200).tobytes("png")
                         v_data = await self.openrouter_client.extract_vision_json(
                             image_bytes=png_bytes,
                             mime_type="image/png",
                             system_prompt=_VISION_SYSTEM_PROMPT,
                             user_prompt=(
-                                "Transcribe literalmente todo el texto visible de este documento de proyecto/TdR "
+                                "Transcribe literalmente todo el texto visible de esta página de proyecto/TdR "
                                 "en JSON válido con la clave {\"transcription\": str}."
                             ),
                         )
                         ocr_txt = _clean_str(v_data.get("transcription"))
                         if ocr_txt:
-                            sanitized_text = sanitize_text(ocr_txt)
+                            ocr_pages.append(ocr_txt)
+                    if ocr_pages:
+                        sanitized_text = sanitize_text("\n\n".join(ocr_pages))
                 finally:
                     doc.close()
             except Exception:
@@ -514,11 +599,7 @@ class MultimodalIngestor:
         max_concurrency: int = 5,
     ) -> list[IngestedProposal]:
         """Ingesta en paralelo controlado todas las propuestas de una carpeta."""
-        files = sorted(
-            p
-            for p in propuestas_dir.iterdir()
-            if p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
-        )
+        files = discover_proposal_files(propuestas_dir)
         sem = asyncio.Semaphore(max(1, max_concurrency))
 
         async def _worker(path: Path) -> IngestedProposal:
@@ -849,7 +930,11 @@ class MultimodalIngestor:
                         ):
                             header_total_fragments.append(joined)
                             continue
-                        if any(
+                        row_kind = _classify_accounting_row(cells[0], joined)
+                        if row_kind == "subtotal":
+                            header_total_fragments.append(joined)
+                            continue
+                        if row_kind == "total" or any(
                             lbl in joined
                             for lbl in (
                                 "total general",
@@ -860,16 +945,24 @@ class MultimodalIngestor:
                                 "total final",
                                 "total usd",
                                 "total bs",
+                                "total eur",
                                 "total (usd)",
                                 "total (bs",
+                                "total (eur",
                             )
                         ):
-                            header_total_fragments.append(joined)
-                            declared_total = parse_decimal(cells[-1])
-                            continue
+                            if "subtotal" not in joined:
+                                header_total_fragments.append(joined)
+                                parsed_tot = parse_decimal(cells[-1])
+                                if parsed_tot is not None:
+                                    declared_total = parsed_tot
+                                continue
                         qty = parse_decimal(cells[-3])
                         unit_p = parse_decimal(cells[-2])
                         sub_p = parse_decimal(cells[-1])
+                        if row_kind in {"discount", "tax"} and sub_p is not None and (qty is None or unit_p is None):
+                            qty = Decimal("1")
+                            unit_p = sub_p
                         if qty is not None and unit_p is not None:
                             computed = qty * unit_p
                             line_items.append(
@@ -1105,8 +1198,12 @@ class MultimodalIngestor:
                     row_joined = f"{item_txt} {spec_txt} {unit_label}".lower()
 
                     item_low = item_txt.lower().strip()
+                    row_kind = _classify_accounting_row(item_txt, row_joined)
+                    if row_kind == "subtotal":
+                        continue
                     is_total_row = (
-                        ("total" in row_joined and not item_txt)
+                        row_kind == "total"
+                        or ("total" in row_joined and "subtotal" not in row_joined and not item_txt)
                         or item_low
                         in {
                             "total",
@@ -1114,6 +1211,7 @@ class MultimodalIngestor:
                             "total general (usd)",
                             "total general (bs.)",
                             "total general (bs)",
+                            "total general (eur)",
                             "total a pagar",
                             "monto total",
                             "gran total",
@@ -1121,6 +1219,7 @@ class MultimodalIngestor:
                             "total usd",
                             "total bs",
                             "total bs.",
+                            "total eur",
                         }
                         or item_low.startswith("total general")
                         or item_low.startswith("total a pagar")
@@ -1143,6 +1242,12 @@ class MultimodalIngestor:
                     qty_dec, _, _ = cell_evaluated(r_idx, c_qty)
                     unit_dec, _, _ = cell_evaluated(r_idx, c_unit)
                     sub_dec, sub_comp, sub_formula = cell_evaluated(r_idx, c_sub)
+
+                    if row_kind in {"discount", "tax"} and (qty_dec is None or unit_dec is None):
+                        eff_sub = sub_dec if sub_dec is not None else sub_comp
+                        if eff_sub is not None:
+                            qty_dec = Decimal("1")
+                            unit_dec = eff_sub
 
                     if qty_dec is not None and unit_dec is not None:
                         calc = qty_dec * unit_dec
@@ -1193,6 +1298,36 @@ class MultimodalIngestor:
             vision_status="not_needed",
         )
 
+    @staticmethod
+    def _prepare_image_for_vision(
+        raw_bytes: bytes, source_format: Literal["jpg", "png"]
+    ) -> tuple[bytes, str]:
+        """Corrige orientación EXIF y mejora contraste en imágenes tenues antes de enviar a Visión."""
+        mime = "image/jpeg" if source_format == "jpg" else "image/png"
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                exif_orientation = int(img.getexif().get(274, 1) or 1)
+                transposed = (
+                    ImageOps.exif_transpose(img) if exif_orientation != 1 else img
+                )
+                rgb = transposed.convert("RGB")
+                extrema = rgb.convert("L").getextrema()
+                low_contrast = (
+                    isinstance(extrema, tuple)
+                    and len(extrema) == 2
+                    and (extrema[1] - extrema[0]) < 140
+                )
+                if exif_orientation == 1 and not low_contrast:
+                    return raw_bytes, mime
+                if low_contrast:
+                    rgb = ImageOps.autocontrast(rgb, cutoff=1)
+                buf = io.BytesIO()
+                out_fmt = "PNG" if source_format == "png" else "JPEG"
+                rgb.save(buf, format=out_fmt, quality=92)
+                return buf.getvalue(), mime
+        except Exception:
+            return raw_bytes, mime
+
     async def _ingest_image(
         self,
         proposal_id: str,
@@ -1229,9 +1364,9 @@ class MultimodalIngestor:
         peripherals_meta: dict[str, Any] = {}
 
         if self.openrouter_client and self.openrouter_client.is_configured():
-            mime = "image/jpeg" if source_format == "jpg" else "image/png"
+            vision_bytes, mime = self._prepare_image_for_vision(raw_bytes, source_format)
             vision_data = await self.openrouter_client.extract_vision_json(
-                image_bytes=raw_bytes,
+                image_bytes=vision_bytes,
                 mime_type=mime,
                 system_prompt=_VISION_SYSTEM_PROMPT,
                 user_prompt=_VISION_USER_PROMPT,
@@ -1259,7 +1394,7 @@ class MultimodalIngestor:
             ):
                 try:
                     recheck_data = await self.openrouter_client.extract_vision_json(
-                        image_bytes=raw_bytes,
+                        image_bytes=vision_bytes,
                         mime_type=mime,
                         system_prompt=_VISION_SYSTEM_PROMPT,
                         user_prompt=_VISION_RECHECK_PROMPT,
@@ -1390,10 +1525,34 @@ class MultimodalIngestor:
             try:
                 if len(doc) == 0:
                     return proposal, False
-                image_bytes = doc[0].get_pixmap(dpi=200).tobytes("png")
+                if len(doc) == 1:
+                    image_bytes = doc[0].get_pixmap(dpi=200).tobytes("png")
+                else:
+                    rendered: list[Image.Image] = []
+                    for page_idx, page in enumerate(doc):
+                        if page_idx >= 3:
+                            break
+                        pix = page.get_pixmap(dpi=150)
+                        rendered.append(Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB"))
+                    max_w = max(im.width for im in rendered)
+                    total_h = sum(im.height for im in rendered)
+                    stitched = Image.new("RGB", (max_w, total_h), (255, 255, 255))
+                    y_off = 0
+                    for im in rendered:
+                        stitched.paste(im, (0, y_off))
+                        y_off += im.height
+                        im.close()
+                    out_buf = io.BytesIO()
+                    stitched.save(out_buf, format="PNG")
+                    stitched.close()
+                    image_bytes = out_buf.getvalue()
                 mime = "image/png"
             finally:
                 doc.close()
+        else:
+            image_bytes, mime = self._prepare_image_for_vision(
+                raw_bytes, "jpg" if proposal.source_format == "jpg" else "png"
+            )
 
         effective_declared = declared_total if declared_total is not None else proposal.declared_total
         hints_text = "\n".join(f"- {err}" for err in line_errors[:6]) or "- Discrepancia entre subtotales y total declarado"

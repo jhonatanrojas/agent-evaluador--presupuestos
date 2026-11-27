@@ -482,7 +482,9 @@ class ProposalRanker:
             financial = self.financial_normalizer.normalize_proposal(
                 prop, project_location=project_loc, bcv_rate_usd_ves=bcv_rate_usd_ves
             )
-            market_refs = await self.market_researcher.research_proposal(prop)
+            market_refs = await self.market_researcher.research_proposal(
+                prop, bcv_rate_usd_ves=bcv_rate_usd_ves
+            )
             extra = []
             if use_llm_crosscheck:
                 extra = await self.auditor.cross_check_with_openrouter(prop)

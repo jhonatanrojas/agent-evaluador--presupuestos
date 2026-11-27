@@ -15,13 +15,22 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from app.models.audit import ProposalEvaluation
+from app.models.audit import (
+    ArithmeticCheckResult,
+    AuditIssue,
+    FinancialBreakdown,
+    HardwareCompatibilityResult,
+    PowerCapacityResult,
+    ProposalEvaluation,
+    ScopeCheckResult,
+    TechnicalScoreBreakdown,
+)
 from app.models.proposal import ProjectRequirement
 from app.security.vault import VaultService
 from app.services.agent_graph import ProposalAgentOrchestrator
 from app.services.deterministic_auditor import DeterministicAuditor
 from app.services.financial import FinancialNormalizer
-from app.services.ingestor import ALLOWED_EXTENSIONS, MultimodalIngestor
+from app.services.ingestor import ALLOWED_EXTENSIONS, MultimodalIngestor, discover_proposal_files
 from app.services.market_search import MarketPriceResearcher
 from app.services.openrouter_client import OpenRouterClient
 from app.services.ranker import ProposalRanker
@@ -372,11 +381,7 @@ class BatchRunner:
                 f"No existe la carpeta 'propuestas/' dentro de {lote_path}"
             )
 
-        proposal_files = sorted(
-            p
-            for p in propuestas_dir.iterdir()
-            if p.is_file() and p.suffix.lower() in ALLOWED_EXTENSIONS
-        )
+        proposal_files = discover_proposal_files(propuestas_dir)
         if not proposal_files:
             raise BatchValidationError(
                 f"No se encontraron propuestas válidas en {propuestas_dir}"
@@ -404,21 +409,58 @@ class BatchRunner:
             ranker=self.ranker,
             openrouter_client=self.openrouter_client,
         )
+        bcv_rate = self.financial_normalizer.resolve_bcv_rate(self.bcv_rate_usd_ves)
 
         async def _process_one(path: Path) -> tuple[str, datetime, ProposalEvaluation]:
             async with sem:
-                raw_bytes = path.read_bytes()
-                state = await orchestrator.run_proposal(
-                    raw_bytes=raw_bytes,
-                    filename=path.name,
-                    project=project_req,
-                    project_location=project_loc,
-                    bcv_rate=self.bcv_rate_usd_ves,
-                    enable_llm_tool_loop=self.use_llm_crosscheck,
-                )
-                assert state.evaluation is not None
+                try:
+                    raw_bytes = path.read_bytes()
+                    state = await orchestrator.run_proposal(
+                        raw_bytes=raw_bytes,
+                        filename=path.name,
+                        project=project_req,
+                        project_location=project_loc,
+                        bcv_rate=self.bcv_rate_usd_ves,
+                        enable_llm_tool_loop=self.use_llm_crosscheck,
+                    )
+                    assert state.evaluation is not None
+                    ev = state.evaluation
+                    if ev.proposal_id != path.stem or ev.filename != path.name:
+                        ev = ev.model_copy(
+                            update={"proposal_id": path.stem, "filename": path.name}
+                        )
+                except Exception as exc:
+                    ev = ProposalEvaluation(
+                        proposal_id=path.stem,
+                        filename=path.name,
+                        provider_name=path.stem,
+                        status="discarded",
+                        discard_reasons=[
+                            AuditIssue(
+                                code="incomplete_scope",
+                                severity="discard",
+                                title="Error en ingesta o validación de archivo",
+                                detail=f"No se pudo procesar '{path.name}': {exc}",
+                            )
+                        ],
+                        arithmetic=ArithmeticCheckResult(passed=False),
+                        scope=ScopeCheckResult(
+                            passed=False, missing_items=[f"Error de lectura: {exc}"]
+                        ),
+                        hardware=HardwareCompatibilityResult(passed=False),
+                        power=PowerCapacityResult(passed=False),
+                        financial=FinancialBreakdown(
+                            bcv_rate_usd_ves=bcv_rate,
+                            declared_total_usd=Decimal("0.00"),
+                            validated_subtotal_usd=Decimal("0.00"),
+                            tco_usd=Decimal("0.00"),
+                            tco_ves=Decimal("0.00"),
+                        ),
+                        technical_score=TechnicalScoreBreakdown(),
+                        dictamen_summary=f"DESCARTADA: error procesando {path.name}: {exc}",
+                    )
                 done_dt = max(now_caracas(), inicio_dt)
-                return path.name, done_dt, state.evaluation
+                return path.name, done_dt, ev
 
         processed_results = list(
             await asyncio.gather(*(_process_one(p) for p in proposal_files))

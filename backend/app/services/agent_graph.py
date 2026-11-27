@@ -417,7 +417,9 @@ class ProposalAgentOrchestrator:
             )
         elif tool_name == "search_web_market_prices":
             if force or state.market_refs is None:
-                state.market_refs = await self.market_researcher.research_proposal(prop)
+                state.market_refs = await self.market_researcher.research_proposal(
+                    prop, bcv_rate_usd_ves=state.bcv_rate
+                )
             refs = state.market_refs
             flagged = [m.component_label for m in refs if m.flagged_overprice]
             result = {

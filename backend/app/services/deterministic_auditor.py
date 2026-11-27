@@ -17,6 +17,7 @@ from app.models.audit import (
     ScopeCheckResult,
 )
 from app.models.proposal import IngestedProposal, ProjectRequirement
+from app.services.financial import _classify_financial_item, _is_ves_currency, _parse_money_str
 from app.services.openrouter_client import OpenRouterClient
 
 _TOLERANCE = Decimal("0.02")
@@ -34,7 +35,7 @@ _REFURBISHED_PATTERNS = (
     re.compile(r"\bequipos?\s+usad[oa]s?\b", re.I),
     re.compile(r"\busad[oa]s?\s+en\s+buen\s+estado\b", re.I),
     re.compile(r"\bcondici[oó]n:\s*usad[oa]\b", re.I),
-    re.compile(r"\bgrados?\s*b\b", re.I),
+    re.compile(r"\bgrados?\s*[bc]\b", re.I),
     re.compile(r"\bex-?miner[ií]a\b", re.I),
 )
 
@@ -42,7 +43,14 @@ _OBSOLETE_PATTERNS = (
     (re.compile(r"\bxeon\s+e[35][-\s]?\d+", re.I), "Procesador Intel Xeon serie E3/E5 obsoleto"),
     (re.compile(r"\bx99\b|\bx79\b|\blga\s*2011\b", re.I), "Plataforma X79/X99 LGA2011 descontinuada"),
     (re.compile(r"arquitectura\s+201[0-8]\b", re.I), "Arquitectura de generación antigua (pre-2019)"),
-    (re.compile(r"\bcore\s+i[3579]-[2-9]\d{3}\w*\b", re.I), "Procesador Intel Core de generación obsoleta"),
+    (
+        re.compile(
+            r"\bcore\s+i[3579][-\s]?[2-9]\d{3}\w*\b|"
+            r"\bcore\s+i[3579]\s+[2-7](?:da|ra|ta|va|ª|a)?\s+gen(?:eraci[oó]n)?\b",
+            re.I,
+        ),
+        "Procesador Intel Core de generación obsoleta",
+    ),
     (re.compile(r"\bcore\s+i3-1[01]\d{3}\w*\b", re.I), "Procesador Intel Core i3 de generación obsoleta"),
     (re.compile(r"\bryzen\s+[357]\s+[12]\d{3}\w*\b", re.I), "Procesador AMD Ryzen de generación obsoleta (1ra/2da Gen)"),
     (re.compile(r"\bryzen\s+3\s+3\d{3}\w*\b", re.I), "Procesador AMD Ryzen 3 antiguo insuficiente"),
@@ -55,10 +63,6 @@ _OBSOLETE_PATTERNS = (
     (
         re.compile(r"\brx\s*(?:470|480|570|580|590)\b", re.I),
         "GPU Radeon RX serie 400/500 obsoleta o de minería",
-    ),
-    (
-        re.compile(r"sin\s+(?:gpu|tarjeta\s+gr[áa]fica)\s+dedicada|solo\s+gr[áa]ficos?\s+integrados?", re.I),
-        "Sin GPU dedicada para diseño 3D y edición de video",
     ),
 )
 
@@ -82,7 +86,8 @@ _TRIAL_SW_RE = re.compile(
 _EXCESSIVE_SHIPPING_PCT_RE = re.compile(
     r"(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,60}?"
     r"(?:recargo|cargo|adicional|equivalente(?:\s+al)?|costo\s+extra)[^.\n]{0,25}?(\d{1,3}(?:\.\d+)?)\s*%|"
-    r"(\d{1,3}(?:\.\d+)?)\s*%\s*(?:adicional|de\s+(?:recargo|flete|env[ií]o|traslado))",
+    r"(\d{1,3}(?:\.\d+)?)\s*%\s*(?:adicional|de\s+(?:recargo|flete|env[ií]o|traslado)|por\s+(?:env[ií]o|flete|traslado))|"
+    r"(?:recargo|cargo(?:\s+adicional)?|costo\s+extra)\s+(?:de|por)\s+(?:env[ií]o|flete|traslado|log[ií]stica)[^.\n]{0,30}?(\d{1,3}(?:\.\d+)?)\s*%",
     re.I,
 )
 
@@ -136,11 +141,17 @@ def _estimate_cpu_tdp(text: str) -> int:
 
 def _estimate_gpu_tdp(text: str) -> int:
     low = text.lower()
+    if "5090" in low:
+        return 575
     if "4090" in low:
         return 450
+    if "5080" in low:
+        return 360
+    if "7900 xtx" in low or "3090" in low:
+        return 350
     if "4080" in low:
         return 320
-    if "7900 xt" in low:
+    if "7900 xt" in low or "5070 ti" in low:
         return 300
     if "4070 ti" in low or "3080" in low:
         return 285
@@ -196,6 +207,63 @@ def _is_lab_project(project: ProjectRequirement | None) -> bool:
     return False
 
 
+def _has_desktop_pc_hardware(text: str) -> bool:
+    """Detecta si el texto menciona hardware de PC/Workstation con PSU/CPU/GPU de escritorio."""
+    low = (text or "").lower()
+    return bool(
+        re.search(
+            r"\b(?:ryzen|xeon|core\s+i[3579]|rtx\s*\d{4}|gtx\s*\d{3,4}|rx\s*\d{4}|"
+            r"workstation|estaci[oó]n|psu|fuente\s+de\s+poder|lga\s*\d{4}|socket\s+am[45])\b",
+            low,
+        )
+    )
+
+
+_GENERIC_SCOPE_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("laptops/portátiles", r"(?:laptops?|port[aá]tiles|notebooks?)", ("laptop", "portátil", "portatil", "notebook")),
+    ("proyectores", r"(?:proyector(?:es)?|video\s*beam)", ("proyector", "video beam", "videobeam")),
+    ("switches de red", r"(?:switches?|conmutador(?:es)?(?:\s+de\s+red)?)", ("switch", "conmutador")),
+    ("cámaras CCTV", r"(?:c[aá]maras?(?:\s+(?:cctv|ip|de\s+seguridad|domo|bala))?|cctv)", ("cámara", "camara", "cctv")),
+    ("servidores", r"(?:servidores?|servers?)", ("servidor", "server", "poweredge", "proliant")),
+    ("routers", r"(?:routers?|enrutadores?)", ("router", "enrutador", "mikrotik")),
+    ("impresoras", r"(?:impresoras?|multifuncionales?)", ("impresora", "multifuncional")),
+    ("aires acondicionados", r"(?:aires?\s+acondicionados?|climatizaci[oó]n)", ("aire", "climatiz")),
+)
+
+_SPANISH_NUM_WORDS = {
+    "un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4,
+    "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+    "once": 11, "doce": 12, "quince": 15, "dieciocho": 18, "veinte": 20,
+    "veinticuatro": 24, "treinta": 30, "cuarenta": 40, "cincuenta": 50,
+}
+
+
+def _extract_generic_required_items(
+    proj_txt: str,
+) -> list[tuple[int, str, tuple[str, ...]]]:
+    """Extrae requerimientos cuantificados dinámicos de proyectos distintos a laboratorio 10+1."""
+    reqs: list[tuple[int, str, tuple[str, ...]]] = []
+    low = (proj_txt or "").lower()
+    for label, cat_pat, kw_tuple in _GENERIC_SCOPE_CATEGORIES:
+        m = re.search(
+            rf"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+)|([a-záéíóú]+))\s+{cat_pat}\b",
+            low,
+        )
+        if not m:
+            continue
+        qty: int | None = None
+        if m.group(2):
+            qty = int(m.group(2))
+        elif m.group(3):
+            qty = int(m.group(3))
+        else:
+            word = (m.group(1) or m.group(4) or "").lower()
+            qty = _SPANISH_NUM_WORDS.get(word)
+        if qty and qty > 0:
+            reqs.append((qty, label, kw_tuple))
+    return reqs
+
+
 class DeterministicAuditor:
     """Ejecuta las 7 validaciones deterministas obligatorias sobre una propuesta."""
 
@@ -205,18 +273,55 @@ class DeterministicAuditor:
     def check_arithmetic(
         self,
         proposal: IngestedProposal,
-        tolerance: Decimal = _TOLERANCE,
+        tolerance: Decimal | None = None,
     ) -> ArithmeticCheckResult:
-        """Verifica Cantidad * Precio Unitario y suma exacta de subtotales con Decimal."""
+        """Verifica Cantidad * Precio Unitario y suma exacta con soporte IVA/descuentos/IGTF/VES."""
+        effective_tol = (
+            tolerance
+            if tolerance is not None
+            else (Decimal("2.00") if _is_ves_currency(proposal.currency) else _TOLERANCE)
+        )
         line_errors: list[str] = []
         sum_subtotals = Decimal("0.00")
+        discount_rows_sum = Decimal("0.00")
+        tax_rows_sum = Decimal("0.00")
+        has_explicit_tax_rows = False
 
         for item in proposal.line_items:
+            row_kind = _classify_financial_item(item.item_name)
+            if row_kind in {"subtotal", "total"}:
+                continue
+
             expected = (item.quantity * item.unit_price).quantize(Decimal("0.01"))
+            decl_line = (
+                item.declared_subtotal.quantize(Decimal("0.01"))
+                if item.declared_subtotal is not None
+                else None
+            )
+
+            if row_kind == "discount":
+                amt = abs(decl_line if decl_line is not None else expected)
+                discount_rows_sum += amt
+                if decl_line is not None and abs(abs(expected) - amt) > effective_tol:
+                    line_errors.append(
+                        f"'{item.item_name}': descuento declarado {decl_line} != esperado {expected}."
+                    )
+                continue
+
+            if row_kind == "tax":
+                amt = decl_line if decl_line is not None else expected
+                tax_rows_sum += max(Decimal("0.00"), amt)
+                has_explicit_tax_rows = True
+                if decl_line is not None and abs(expected - decl_line) > effective_tol:
+                    line_errors.append(
+                        f"'{item.item_name}': impuesto declarado {decl_line} != esperado {expected}."
+                    )
+                continue
+
             sum_subtotals += expected
-            if item.declared_subtotal is not None:
-                diff_line = abs(expected - item.declared_subtotal.quantize(Decimal("0.01")))
-                if diff_line > tolerance:
+            if decl_line is not None:
+                diff_line = abs(expected - decl_line)
+                if diff_line > effective_tol:
                     line_errors.append(
                         f"'{item.item_name}': {item.quantity} × {item.unit_price} = {expected}, "
                         f"pero declara {item.declared_subtotal}."
@@ -232,12 +337,63 @@ class DeterministicAuditor:
         total_ok = True
 
         if declared is not None and proposal.line_items:
-            diff_total = abs(sum_subtotals - declared)
-            if diff_total > tolerance:
-                # Comprobar si el total declarado incluye exactamente IVA 16% explícito
+            net_items = max(Decimal("0.00"), sum_subtotals - discount_rows_sum)
+            base_with_explicit_taxes = (net_items + tax_rows_sum).quantize(Decimal("0.01"))
+            diff_total = abs(base_with_explicit_taxes - declared)
+
+            if diff_total > effective_tol:
                 full_text = _full_proposal_text(proposal).lower()
-                with_iva = (sum_subtotals * Decimal("1.16")).quantize(Decimal("0.01"))
-                if "iva" in full_text and abs(with_iva - declared) <= tolerance:
+                # Detectar posible descuento comercial en porcentaje si no vino como fila aparte
+                net_candidates = [net_items]
+                disc_pct_m = re.search(
+                    r"descuento(?:\s+comercial)?[^.\n%]{0,30}?\b(\d{1,2}(?:\.\d+)?)\s*%",
+                    full_text,
+                )
+                if disc_pct_m and discount_rows_sum == Decimal("0.00"):
+                    dpct = Decimal(disc_pct_m.group(1))
+                    if Decimal("0") < dpct < Decimal("50"):
+                        net_candidates.append(
+                            (sum_subtotals * (Decimal("1") - dpct / Decimal("100"))).quantize(
+                                Decimal("0.01")
+                            )
+                        )
+                else:
+                    disc_amt_m = re.search(
+                        r"descuento(?:\s+comercial)?[^.\n]{0,30}?[-]\s*(?:US\$|USD|\$|Bs\.?|VES)?\s*([\d.,]+)",
+                        full_text,
+                    )
+                    if disc_amt_m and discount_rows_sum == Decimal("0.00"):
+                        damt = _parse_money_str(disc_amt_m.group(1))
+                        if damt is not None and damt > Decimal("0"):
+                            net_candidates.append(
+                                max(Decimal("0.00"), sum_subtotals - damt).quantize(
+                                    Decimal("0.01")
+                                )
+                            )
+
+                has_iva = "iva" in full_text or "i.v.a" in full_text
+                has_igtf = "igtf" in full_text or "i.g.t.f" in full_text
+                candidates: list[Decimal] = []
+                for nc in net_candidates:
+                    candidates.append(nc)
+                    if has_iva:
+                        with_iva = (nc * Decimal("1.16")).quantize(Decimal("0.01"))
+                        candidates.append(with_iva)
+                        if has_igtf:
+                            candidates.append(
+                                (with_iva * Decimal("1.03")).quantize(Decimal("0.01"))
+                            )
+                            candidates.append(
+                                (nc * Decimal("1.19")).quantize(Decimal("0.01"))
+                            )
+                    elif has_igtf:
+                        candidates.append((nc * Decimal("1.03")).quantize(Decimal("0.01")))
+                if has_explicit_tax_rows and has_igtf:
+                    candidates.append(
+                        (base_with_explicit_taxes * Decimal("1.03")).quantize(Decimal("0.01"))
+                    )
+
+                if any(abs(cand - declared) <= effective_tol for cand in candidates):
                     diff_total = Decimal("0.00")
                     total_ok = True
                 else:
@@ -250,7 +406,7 @@ class DeterministicAuditor:
             sum_of_subtotals=sum_subtotals,
             declared_total=declared,
             difference=diff_total,
-            tolerance=tolerance,
+            tolerance=effective_tol,
         )
 
     def check_scope(
@@ -282,6 +438,27 @@ class DeterministicAuditor:
                 missing_generic.append("La propuesta no detalla ítems ni monto total cotizado")
             if requires_inst and excludes_inst:
                 missing_generic.append("Excluye instalación exigida por el proyecto")
+
+            for req_qty, label, kw_tuple in _extract_generic_required_items(proj_txt):
+                found_qty = 0
+                for item in proposal.line_items:
+                    seg = f"{item.item_name} {item.specification}".lower()
+                    if any(kw in seg for kw in kw_tuple):
+                        found_qty += int(item.quantity)
+                if found_qty == 0 and any(kw in low for kw in kw_tuple):
+                    for kw in kw_tuple:
+                        m_q = re.search(rf"\b(\d+)\s*{re.escape(kw)}", low)
+                        if m_q:
+                            found_qty = max(found_qty, int(m_q.group(1)))
+                if found_qty == 0:
+                    missing_generic.append(
+                        f"Falta ítem exigido por el proyecto: {req_qty} {label}"
+                    )
+                elif found_qty < req_qty:
+                    missing_generic.append(
+                        f"Cantidad insuficiente de {label} ({found_qty}/{req_qty})"
+                    )
+
             return ScopeCheckResult(
                 passed=len(missing_generic) == 0,
                 student_stations_found=0,
@@ -397,6 +574,8 @@ class DeterministicAuditor:
                 combined_item,
             ):
                 continue
+            if int(item.quantity) == 1 and item.unit_price == Decimal("0"):
+                continue
             if 0 < int(item.quantity) < total_req:
                 if "monitor" in nm:
                     has_monitors = False
@@ -478,6 +657,12 @@ class DeterministicAuditor:
                 low,
             )
         )
+        has_lga1151_board = bool(
+            re.search(
+                r"\b(?:h110|b150|h170|z170|b250|h270|z270|h310|b360|b365|h370|z370|z390)[-\w]*\b|lga\s*1151",
+                low,
+            )
+        )
         has_lga1700_board = bool(
             re.search(
                 r"\b(?:h610|b660|h670|z690|b760|h770|z790)[-\w]*\b|lga\s*1700",
@@ -497,10 +682,10 @@ class DeterministicAuditor:
         )
         board_ddr4_only = bool(
             re.search(
-                r"(?:placa|motherboard|expansi[oó]n|b760m[^\n|]*d4|h610m[^\n|]*d4|b660m[^\n|]*d4)[^\n|]*(?:\bd4\b|\(ddr4\))",
+                r"(?:placa|motherboard|expansi[oó]n|b760m[^\n|]*d4|h610m[^\n|]*d4|b660m[^\n|]*d4)[^\n|]*(?:\bd4\b|\(ddr4\)|ddr4)",
                 low,
             )
-            or re.search(r"\b(?:b760m|h610m|b660m|z690|z790)[-\w]*\s+d4\b", low)
+            or re.search(r"\b(?:h610|b660|h670|z690|b760|h770|z790)[-\w]*\s+(?:d4|ddr4)\b", low)
         )
         board_ddr5_only = bool(
             has_am5_board
@@ -509,26 +694,32 @@ class DeterministicAuditor:
                 r"(?:placa|motherboard|expansi[oó]n|b760m|b660m|z690|z790)[^\n|]*\(\s*ddr5\s*\)",
                 low,
             )
-            or re.search(r"\b(?:b760m|h610m|b660m|z690|z790)[-\w]*\s+d5\b", low)
+            or re.search(r"\b(?:h610|b660|h670|z690|b760|h770|z790)[-\w]*\s+(?:d5|ddr5)\b", low)
         )
 
-        if is_am5_cpu and (has_am4_board and not has_am5_board):
+        if is_am5_cpu and ((has_am4_board or has_lga1151_board) and not has_am5_board):
             issues.append(
-                f"{label}: CPU Socket AM5 incompatible con placa madre AM4 ({segment[:120]})"
+                f"{label}: CPU Socket AM5 incompatible con placa madre AM4/LGA1151 ({segment[:120]})"
             )
         if is_am5_cpu and ram_ddr4:
             issues.append(f"{label}: CPU Socket AM5 exige memoria DDR5, incompatible con DDR4")
-        if is_am4_cpu and has_am5_board:
-            issues.append(f"{label}: CPU Socket AM4 incompatible con placa madre AM5")
+        if is_am4_cpu and (has_am5_board or has_lga1151_board):
+            issues.append(f"{label}: CPU Socket AM4 incompatible con placa madre ofertada")
         if is_am4_cpu and ram_ddr5:
             issues.append(f"{label}: CPU Socket AM4 incompatible con memoria DDR5")
-        if is_lga1700_cpu and (has_am4_board or has_am5_board or has_lga1200_board or has_lga1851_board):
+        if is_lga1700_cpu and (
+            has_am4_board or has_am5_board or has_lga1200_board or has_lga1151_board or has_lga1851_board
+        ):
             issues.append(f"{label}: CPU Intel LGA1700 incompatible con placa madre ofertada")
-        if is_lga1200_cpu and (has_am4_board or has_am5_board or has_lga1700_board or has_lga1851_board):
+        if is_lga1200_cpu and (
+            has_am4_board or has_am5_board or has_lga1700_board or has_lga1151_board or has_lga1851_board
+        ):
             issues.append(f"{label}: CPU Intel LGA1200 incompatible con placa madre ofertada")
         if is_lga1200_cpu and ram_ddr5:
             issues.append(f"{label}: CPU Intel LGA1200 incompatible con memoria DDR5")
-        if is_lga1851_cpu and (has_am4_board or has_am5_board or has_lga1200_board or has_lga1700_board):
+        if is_lga1851_cpu and (
+            has_am4_board or has_am5_board or has_lga1200_board or has_lga1151_board or has_lga1700_board
+        ):
             issues.append(f"{label}: CPU Intel LGA1851 incompatible con placa madre ofertada")
         if is_lga1851_cpu and (ram_ddr4 or board_ddr4_only):
             issues.append(f"{label}: CPU Intel LGA1851 exige DDR5, incompatible con DDR4")
@@ -539,6 +730,38 @@ class DeterministicAuditor:
         if board_ddr5_only and ram_ddr4:
             issues.append(
                 f"{label}: Memoria RAM DDR4 incompatible con placa madre exclusiva DDR5"
+            )
+
+        has_consumer_board = (
+            has_am4_board
+            or has_am5_board
+            or has_lga1200_board
+            or has_lga1151_board
+            or has_lga1700_board
+            or has_lga1851_board
+            or bool(re.search(r"\b(?:atx|micro-?atx|matx)\b", low))
+        )
+        is_laptop_or_mini = bool(
+            re.search(r"\b(?:laptop|port[aá]til|notebook|mini-?pc|nuc|all-?in-?one)\b", low)
+        )
+        if has_consumer_board and not is_laptop_or_mini and re.search(r"\bso-?dimm\b", low):
+            issues.append(
+                f"{label}: Memoria SODIMM de laptop incompatible con ranuras DIMM de placa de escritorio"
+            )
+
+        is_server_platform = bool(
+            re.search(r"\b(?:xeon|epyc|threadripper|servidor|server|wrx\d0|trx\d0)\b", low)
+        )
+        if (
+            has_consumer_board
+            and not is_server_platform
+            and re.search(
+                r"\b(?:ecc\s+rdimm|rdimm|lrdimm|ecc\s+registrad[ao]|registered\s+ecc)\b",
+                low,
+            )
+        ):
+            issues.append(
+                f"{label}: Memoria de servidor ECC RDIMM incompatible con placa madre de escritorio"
             )
 
         # Módulos DIMM y capacidad máxima de RAM
@@ -657,11 +880,23 @@ class DeterministicAuditor:
         """Valida dimensionamiento de PSU (W) y respaldo UPS/AVR (VA -> W)."""
         full = _full_proposal_text(proposal)
         low = full.lower()
+        protection_type = _classify_protection(full)
+        is_lab = _is_lab_project(project)
+        if not is_lab and not _has_desktop_pc_hardware(full):
+            return PowerCapacityResult(
+                passed=True,
+                estimated_pc_watts=0,
+                detected_psu_watts=None,
+                detected_ups_va=None,
+                detected_ups_watts=None,
+                protection_type=protection_type,
+                issues=[],
+            )
+
         cpu_tdp = _estimate_cpu_tdp(full)
         gpu_tdp = _estimate_gpu_tdp(full)
         pc_system_watts = cpu_tdp + gpu_tdp + 75
         estimated_with_monitor = pc_system_watts + 35
-        protection_type = _classify_protection(full)
 
         issues: list[str] = []
         psu_watts: int | None = None
@@ -705,7 +940,6 @@ class DeterministicAuditor:
                 f"Capacidad de respaldo eléctrico insuficiente ({ups_watts}W frente a consumo estimado {estimated_with_monitor}W)"
             )
 
-        is_lab = _is_lab_project(project)
         required_units = (
             (
                 (
@@ -740,8 +974,9 @@ class DeterministicAuditor:
                     any(k in nm for k in ("ups", "avr", "regulador", "respaldo el"))
                     and not any(k in nm for k in ("estaci", "pc", "computadora", "equipo", "perif"))
                     and 0 < int(item.quantity) < required_units
+                    and not (int(item.quantity) == 1 and item.unit_price == Decimal("0"))
                     and not re.search(
-                        rf"\b(?:por\s+puesto|cada|kit|lote|{required_units})\b",
+                        rf"\b(?:por\s+puesto|cada|kit|lote|combo|incluid[oa]|{required_units})\b",
                         f"{nm} {spec}",
                     )
                 ):
@@ -761,7 +996,9 @@ class DeterministicAuditor:
         )
 
     def check_obsolescence_and_condition(
-        self, proposal: IngestedProposal
+        self,
+        proposal: IngestedProposal,
+        project: ProjectRequirement | None = None,
     ) -> list[AuditIssue]:
         """Detecta equipos usados/reacondicionados o de arquitectura obsoleta."""
         full = _full_proposal_text(proposal)
@@ -794,6 +1031,40 @@ class DeterministicAuditor:
                     )
                 )
                 break
+
+        if not issues and _is_lab_project(project):
+            no_gpu_m = re.search(
+                r"sin\s+(?:gpu|tarjeta\s+gr[áa]fica)\s+dedicada|solo\s+gr[áa]ficos?\s+integrados?",
+                full,
+                re.I,
+            )
+            if no_gpu_m:
+                issues.append(
+                    AuditIssue(
+                        code="obsolete_or_refurbished",
+                        severity="discard",
+                        title="Tecnología o arquitectura obsoleta",
+                        detail="Sin GPU dedicada para diseño 3D y edición de video",
+                        evidence=no_gpu_m.group(0),
+                    )
+                )
+            else:
+                hdd_m = re.search(
+                    r"\bhdd\b|disco\s+mec[áa]nico|5400\s*rpm|7200\s*rpm",
+                    full,
+                    re.I,
+                )
+                has_ssd = bool(re.search(r"\bssd\b|\bnvme\b|\bm\.2\b", full, re.I))
+                if hdd_m and not has_ssd:
+                    issues.append(
+                        AuditIssue(
+                            code="obsolete_or_refurbished",
+                            severity="discard",
+                            title="Tecnología o arquitectura obsoleta",
+                            detail="Almacenamiento exclusivamente mecánico (HDD) sin unidad SSD/NVMe",
+                            evidence=hdd_m.group(0),
+                        )
+                    )
 
         return issues
 
@@ -834,17 +1105,18 @@ class DeterministicAuditor:
             )
 
         pct_m = _EXCESSIVE_SHIPPING_PCT_RE.search(full)
-        if pct_m and Decimal(pct_m.group(1) or pct_m.group(2)) >= Decimal("35"):
-            pct_str = pct_m.group(1) or pct_m.group(2)
-            issues.append(
-                AuditIssue(
-                    code="abusive_cost_or_terms",
-                    severity="discard",
-                    title="Recargo de envío desmedido en letra pequeña",
-                    detail=f"Recargo de envío del {pct_str}% sobre la factura.",
-                    evidence=pct_m.group(0)[:180],
+        if pct_m:
+            pct_str = pct_m.group(1) or pct_m.group(2) or pct_m.group(3)
+            if Decimal(pct_str) >= Decimal("35"):
+                issues.append(
+                    AuditIssue(
+                        code="abusive_cost_or_terms",
+                        severity="discard",
+                        title="Recargo de envío desmedido en letra pequeña",
+                        detail=f"Recargo de envío del {pct_str}% sobre la factura.",
+                        evidence=pct_m.group(0)[:180],
+                    )
                 )
-            )
         elif (
             financial.validated_subtotal_usd > Decimal("0")
             and (financial.shipping_freight_usd + financial.hidden_surcharges_usd)
@@ -1007,7 +1279,7 @@ class DeterministicAuditor:
                 )
             )
 
-        discard_issues.extend(self.check_obsolescence_and_condition(proposal))
+        discard_issues.extend(self.check_obsolescence_and_condition(proposal, project=project))
         discard_issues.extend(self.check_abusive_terms(proposal, financial, market_refs))
 
         return discard_issues, arith, scope, hardware, power
