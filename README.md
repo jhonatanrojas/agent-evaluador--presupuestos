@@ -18,7 +18,7 @@ El sistema combina **análisis determinista en Python (`Decimal`)** con **modelo
 - **Normalización USD / Bolívares (BCV) y Ranking TCO:** Cálculo paso a paso del Costo Total Real (TCO) y ordenamiento estricto (propuestas válidas primero de mejor a peor, descartadas al final).
 - **Modo Lote Oficial (`salida.json`):** CLI ultrarrápido y concurrente (`python -m app.cli.run_batch`) con validador de esquema integrado.
 - **Plataforma Web Colaborativa y Ciberseguridad:**
-  - Consola React + Vite + TailwindCSS con trazabilidad en vivo vía **SSE**.
+  - Consola React + Vite + TailwindCSS con **Dashboard Ejecutivo en tiempo real** (KPIs, gráficos SVG nativos y comparativa TCO vs. presupuesto) y trazabilidad en vivo vía **SSE**.
   - Gestión multi-proyecto con estados (`En recepción → En evaluación → En revisión del comité → Adjudicado → Cerrado`).
   - Autenticación JWT y RBAC de 4 roles (`cargador`, `evaluador`, `aprobador`, `auditor`), revisión humana y bitácora inmutable SHA-256 cifrada.
   - Directorio e historial de proveedores con alertas automáticas de reincidencia.
@@ -28,13 +28,55 @@ El sistema combina **análisis determinista en Python (`Decimal`)** con **modelo
 ## Requerimientos del sistema
 
 - **Python:** `>= 3.11` (probado con `3.12` / `3.14`), `uv` o `pip`.
-- **Node.js:** `>= 20` y `npm >= 9` (para el frontend React + Vite + TailwindCSS).
-- **Dependencias Backend:** FastAPI, Uvicorn, Pydantic, HTTPX, PyMuPDF (`pymupdf`), OpenPyXL, Pillow, Cryptography (`AES-256-GCM`), SQLAlchemy, python-jose, bcrypt, ReportLab, python-dotenv.
-- **Infraestructura Opcional:** Docker y Docker Compose con **Caddy 2 (`TLS 1.3`)**.
+- **Node.js:** `>= 20` (imagen Docker `node:22-alpine`) y `npm >= 9`.
+- **Infraestructura Opcional:** Docker y Docker Compose (`python:3.12-slim`, `node:22-alpine`, `nginx:alpine` y `caddy:2-alpine` con **TLS 1.3**).
 - **Variables de entorno (`.env` basado en `.env.example`):**
   - `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1`, `OPENROUTER_VISION_MODEL`, `OPENROUTER_REASONING_MODEL`
   - `VAULT_MASTER_KEY` (clave hex de 64 caracteres / 256 bits)
   - `JWT_SECRET_KEY`, `DATABASE_URL`, `VAULT_STORAGE_DIR`, `BCV_RATE_USD_VES`, `APP_TIMEZONE=America/Caracas`
+
+## Librerías y dependencias declaradas
+
+### Backend (`backend/requirements.txt`)
+| Librería | Versión mínima | Uso en el proyecto |
+|---|---|---|
+| `fastapi` | `>=0.115.0` | Framework REST y streaming SSE |
+| `uvicorn[standard]` | `>=0.32.0` | Servidor ASGI de ejecución |
+| `pydantic` | `>=2.9.0` | Validación estricta de modelos y esquemas JSON |
+| `pydantic-settings` | `>=2.6.0` | Gestión tipada de configuración |
+| `httpx` | `>=0.27.0` | Cliente HTTP asíncrono (OpenRouter, BCV, búsqueda web) |
+| `openai` | `>=1.55.0` | Cliente compatible para APIs LLM |
+| `cryptography` | `>=43.0.0` | Cifrado en reposo `AES-256-GCM`, HKDF y firmas `Ed25519` |
+| `pymupdf` | `>=1.24.0` | Extracción de texto, spans ocultos y renderizado PDF (200 DPI) |
+| `openpyxl` | `>=3.1.5` | Lectura/auditoría de `XLSX` y exportación multi-hoja |
+| `pillow` | `>=11.0.0` | Procesamiento, inspección de metadatos y validación de imágenes |
+| `sqlalchemy` | `>=2.0.35` | ORM y persistencia relacional en SQLite (`data/app.db`) |
+| `aiosqlite` | `>=0.20.0` | Driver SQLite asíncrono para la URL de base de datos |
+| `python-jose[cryptography]` | `>=3.3.0` | Generación y verificación de tokens JWT |
+| `passlib[bcrypt]` / `bcrypt` | `>=1.7.4` | Hashing seguro de contraseñas de usuarios RBAC |
+| `python-multipart` | `>=0.0.12` | Carga multipart de archivos y formularios (`PDF`, `XLSX`, `JPG`, `PNG`) |
+| `python-dotenv` | `>=1.0.1` | Carga de variables de entorno desde `.env` |
+| `reportlab` | `>=4.2.5` | Generación de informes PDF y oficios de adjudicación con QR |
+| `tzdata` | `>=2024.2` | Base de zonas horarias (`America/Caracas`) |
+| `pytest` | `>=8.3.0` | Suite de pruebas unitarias y de integración |
+| `pytest-asyncio` | `>=0.24.0` | Soporte de pruebas asíncronas |
+
+### Frontend (`frontend/package.json`)
+| Librería | Versión | Tipo | Uso en el proyecto |
+|---|---|---|---|
+| `react` | `^18.3.1` | Producción | Biblioteca principal de interfaz de usuario |
+| `react-dom` | `^18.3.1` | Producción | Renderizado DOM de React |
+| `lucide-react` | `^0.468.0` | Producción | Iconografía vectorial de la consola |
+| `vite` | `^5.4.11` | Desarrollo / Build | Empaquetador y servidor de desarrollo |
+| `@vitejs/plugin-react` | `^4.3.4` | Desarrollo / Build | Integración de React y Fast Refresh en Vite |
+| `tailwindcss` | `^3.4.16` | Desarrollo / Build | Framework de estilos utility-first y modo oscuro |
+| `postcss` | `^8.4.49` | Desarrollo / Build | Procesamiento CSS para Tailwind |
+| `autoprefixer` | `^10.4.20` | Desarrollo / Build | Prefijos CSS para compatibilidad entre navegadores |
+
+### Servicios e Infraestructura (`docker-compose.yml` / Dockerfiles)
+- **Caddy (`caddy:2-alpine`):** Reverse proxy con TLS 1.3 y cabeceras de seguridad (`HSTS`, `CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`).
+- **Nginx (`nginx:alpine`):** Servidor estático del build de producción del frontend.
+- **SQLite:** Motor embebido de base de datos relacional (`data/app.db`).
 
 ## Paso a paso de instalación / despliegue
 

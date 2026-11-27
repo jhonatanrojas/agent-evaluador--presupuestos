@@ -482,3 +482,16 @@ export async function fetchArchitectureLive() {
   if (!res.ok) throw new Error(body.detail || 'No se pudo cargar la telemetría de arquitectura');
   return body;
 }
+
+export async function fetchDashboardSummary(days = 30) {
+  const res = await fetch(
+    `${API_BASE}/dashboard/summary?days=${encodeURIComponent(days)}`,
+    {
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    }
+  );
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo cargar el dashboard ejecutivo');
+  return body;
+}

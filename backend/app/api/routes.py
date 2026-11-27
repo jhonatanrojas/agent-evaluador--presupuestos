@@ -28,6 +28,7 @@ from app.security.document_signer import (
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.services.architecture_telemetry import build_architecture_live_payload
 from app.services.context_analyzer import analyze_project_context_pdf
+from app.services.dashboard_metrics import build_dashboard_summary
 from app.services.evaluation_store import EvaluationManager
 from app.services.financial import fetch_live_bcv_rate
 from app.services.forensic_xray import extract_xray_analysis, render_proposal_preview
@@ -1414,3 +1415,22 @@ async def get_architecture_live(request: Request) -> dict[str, Any]:
     resolve_request_user(request, require_auth=True)
     mgr = _manager(request)
     return await build_architecture_live_payload(mgr, get_settings())
+
+
+@api_router.get("/dashboard/summary")
+async def get_dashboard_summary(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=365),
+) -> dict[str, Any]:
+    """Retorna KPIs, series temporales y alertas reales calculadas desde SQLite."""
+    user = resolve_request_user(request, require_auth=True)
+    mgr = _manager(request)
+    mgr.db.append_audit_log(
+        username=user.username,
+        role=user.role,
+        action="dashboard.view",
+        resource_type="dashboard",
+        resource_id="summary",
+        details={"days": days},
+    )
+    return build_dashboard_summary(mgr, days=days)

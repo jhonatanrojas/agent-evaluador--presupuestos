@@ -21,6 +21,7 @@ import { EvaluationWizard } from './components/EvaluationWizard';
 import { FeasibilityReport } from './components/FeasibilityReport';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { ProvidersPanel } from './components/ProvidersPanel';
+import { DashboardPanel } from './components/DashboardPanel';
 import { AuditLogPanel } from './components/AuditLogPanel';
 import { VerifyDocumentPanel } from './components/VerifyDocumentPanel';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -30,6 +31,7 @@ import { PresentationPill } from './components/PresentationPill';
 import { cleanText } from './utils/format';
 
 const SECTION_TO_PATH = {
+  dashboard: '/dashboard',
   evaluate: '/evaluacion',
   projects: '/procesos',
   providers: '/proveedores',
@@ -40,7 +42,8 @@ const SECTION_TO_PATH = {
 };
 
 const PATH_TO_SECTION = {
-  '/': 'evaluate',
+  '/': 'dashboard',
+  '/dashboard': 'dashboard',
   '/evaluacion': 'evaluate',
   '/procesos': 'projects',
   '/proveedores': 'providers',
@@ -66,7 +69,7 @@ export default function App() {
 
   const [activeSection, setActiveSection] = useState(() => {
     const path = window.location.pathname;
-    return PATH_TO_SECTION[path] || 'evaluate';
+    return PATH_TO_SECTION[path] || 'dashboard';
   });
   const [evaluateMode, setEvaluateMode] = useState('wizard'); // 'wizard' | 'report'
   const [wizardStep, setWizardStep] = useState(1);
@@ -143,7 +146,7 @@ export default function App() {
 
   const navigateSection = useCallback((section) => {
     setActiveSection(section);
-    const targetPath = SECTION_TO_PATH[section] || '/evaluacion';
+    const targetPath = SECTION_TO_PATH[section] || '/dashboard';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({ section }, '', targetPath);
     }
@@ -202,8 +205,8 @@ export default function App() {
           } else if (curPath === '/arquitectura-25d') {
             setActiveSection('architecture');
           } else if (curPath === '/login' || curPath === '/') {
-            window.history.replaceState({}, '', '/evaluacion');
-            setActiveSection('evaluate');
+            window.history.replaceState({}, '', '/dashboard');
+            setActiveSection('dashboard');
           }
           refreshSidebarBadges();
         }
@@ -260,9 +263,9 @@ export default function App() {
     const nextSection =
       window.location.pathname === '/arquitectura-25d'
         ? 'architecture'
-        : activeSection || 'evaluate';
+        : activeSection || 'dashboard';
     setActiveSection(nextSection);
-    const nextPath = SECTION_TO_PATH[nextSection] || '/evaluacion';
+    const nextPath = SECTION_TO_PATH[nextSection] || '/dashboard';
     window.history.replaceState({}, '', nextPath);
     refreshSidebarBadges();
     pushToast(`Sesión iniciada: ${cleanText(user.full_name, user.username)}`, 'success');
@@ -572,6 +575,9 @@ export default function App() {
   );
 
   const breadcrumbs = useMemo(() => {
+    if (activeSection === 'dashboard') {
+      return [{ label: 'Dashboard Ejecutivo' }, { label: 'Métricas Reales en Vivo' }];
+    }
     if (activeSection === 'projects') {
       return [{ label: 'Procesos y Expedientes' }];
     }
@@ -697,12 +703,25 @@ export default function App() {
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         currencyMode={currencyMode}
         onChangeCurrencyMode={setCurrencyMode}
-        showCurrencySelector={activeSection === 'evaluate' && evaluateMode === 'report' && Boolean(report)}
+        showCurrencySelector={
+          activeSection === 'dashboard' ||
+          (activeSection === 'evaluate' && evaluateMode === 'report' && Boolean(report))
+        }
         activeProjectsCount={activeProjectsCount}
         alertProvidersCount={alertProvidersCount}
         presentationMode={presentationMode}
         onTogglePresentation={() => setPresentationMode((v) => !v)}
       >
+        {activeSection === 'dashboard' && (
+          <DashboardPanel
+            currentUser={currentUser}
+            currencyMode={currencyMode}
+            onOpenEvaluation={handleOpenEvaluation}
+            onNavigate={navigateSection}
+            onToast={pushToast}
+          />
+        )}
+
         {activeSection === 'evaluate' && (
           <>
             {evaluateMode === 'report' && report ? (

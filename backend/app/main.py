@@ -92,6 +92,7 @@ def create_app(
             request.url.path.startswith("/api/v1/reports")
             or request.url.path.startswith("/api/v1/audit-logs")
             or request.url.path.startswith("/api/v1/settings")
+            or request.url.path.startswith("/api/v1/dashboard")
         ):
             response.headers.setdefault("Cache-Control", "no-store")
         return response

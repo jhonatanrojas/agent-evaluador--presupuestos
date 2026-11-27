@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Settings,
   Layers,
+  LayoutDashboard,
 } from 'lucide-react';
 import { DEMO_ROLES, ROLE_META, cleanText } from '../utils/format';
 import { BrandLogo } from './BrandLogo';
@@ -84,6 +85,11 @@ export function AppShell({
       .join('') || 'US';
 
   const navItems = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard Ejecutivo',
+      icon: LayoutDashboard,
+    },
     {
       id: 'evaluate',
       label: 'Nueva Evaluación',
