@@ -279,9 +279,10 @@ class BatchRunner:
         self.auditor = DeterministicAuditor(openrouter_client=openrouter_client)
         self.market_researcher = MarketPriceResearcher(
             vault=vault,
+            openrouter_client=openrouter_client,
             enable_live_web=enable_live_web,
             timeout_seconds=4.5,
-            max_concurrency=self.max_concurrency,
+            max_concurrency=min(self.max_concurrency, 5),
         )
         self.financial_normalizer = FinancialNormalizer()
         self.ranker = ProposalRanker(

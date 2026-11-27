@@ -422,6 +422,12 @@ class ProposalAgentOrchestrator:
                             if m.market_reference_usd is not None
                             else None
                         ),
+                        "min_usd": float(m.min_usd) if m.min_usd is not None else None,
+                        "max_usd": float(m.max_usd) if m.max_usd is not None else None,
+                        "brecha_pct": float(m.brecha_pct) if m.brecha_pct is not None else None,
+                        "source_mode": m.source_mode,
+                        "from_cache": m.from_cache,
+                        "sources": m.sources[:3],
                         "flagged_overprice": m.flagged_overprice,
                     }
                     for m in refs
@@ -713,18 +719,42 @@ class ProposalAgentOrchestrator:
         )
 
         flagged_over = any(m.flagged_overprice for m in ev.market_references)
+        market_snippets: list[str] = []
+        market_urls: list[str] = []
+        for m in ev.market_references[:2]:
+            ref_str = (
+                f"${m.market_reference_usd:,.2f}"
+                if m.market_reference_usd is not None
+                else "N/D"
+            )
+            brecha_str = (
+                f"{'+' if m.brecha_pct >= 0 else ''}{m.brecha_pct:.1f}%"
+                if m.brecha_pct is not None
+                else "N/D"
+            )
+            urls = [str(s.get("url") or "").strip() for s in m.sources[:2] if s.get("url")]
+            market_urls.extend(urls)
+            url_txt = f" ({', '.join(urls)})" if urls else ""
+            market_snippets.append(
+                f"{m.component_label}: ofertado ${m.proposed_unit_price_usd:,.2f} vs "
+                f"ref {ref_str} (brecha {brecha_str}, modo={m.source_mode}){url_txt}"
+            )
+
+        market_msg = (
+            f"🌐 Mercado Web ({ev.provider_name}): " + " | ".join(market_snippets)
+            if market_snippets
+            else f"🌐 Mercado Web ({ev.provider_name}): sin ítems contrastados."
+        )
         self._emit(
             stage="market",
             level="warning" if flagged_over else "info",
             proposal_id=prop.proposal_id,
-            message=(
-                f"Contraste de mercado para {ev.provider_name}: "
-                + (
-                    "alerta de sobreprecio respecto a referencias."
-                    if flagged_over
-                    else f"{len(ev.market_references)} componente(s) contrastados dentro de rango."
-                )
-            ),
+            message=market_msg,
+            details={
+                "source_modes": [m.source_mode for m in ev.market_references],
+                "urls": market_urls[:4],
+                "flagged_overprice": flagged_over,
+            },
         )
 
         has_extras = (

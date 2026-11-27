@@ -238,6 +238,47 @@ class VaultService:
             size_bytes=len(data),
         )
 
+    def store_named_encrypted_file(
+        self,
+        data: bytes,
+        category: str,
+        name_id: str,
+        original_filename: str,
+        aad: str | None = None,
+    ) -> StoredVaultBlob:
+        """Guarda un archivo cifrado (.enc) con identificador determinista y escritura atómica."""
+        safe_category = _sanitize_category(category)
+        safe_name_id = _SAFE_NAME_RE.sub("_", (name_id or "").strip()).strip("._")
+        if not safe_name_id or safe_name_id in {".", ".."}:
+            raise VaultError("Identificador de blob determinista inválido.")
+        safe_filename = sanitize_filename(original_filename)
+        rel_path = f"{safe_category}/{safe_name_id}.enc"
+        dest_path = self._resolve_blob_path(rel_path)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(dest_path.parent, 0o700)
+        except OSError:
+            pass
+
+        effective_aad = (aad or f"{safe_category}:{safe_name_id}").encode("utf-8")
+        encrypted_blob = self.encrypt_bytes(data, aad=effective_aad)
+        tmp_path = dest_path.with_suffix(".enc.tmp")
+        tmp_path.write_bytes(encrypted_blob)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        tmp_path.replace(dest_path)
+
+        return StoredVaultBlob(
+            blob_id=safe_name_id,
+            category=safe_category,
+            relative_path=rel_path,
+            original_filename=safe_filename,
+            sha256_plaintext=hashlib.sha256(data).hexdigest(),
+            size_bytes=len(data),
+        )
+
     def load_encrypted_file(
         self, relative_path: str, aad: str | None = None
     ) -> bytes:

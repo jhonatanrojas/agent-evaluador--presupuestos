@@ -33,6 +33,7 @@ class Settings:
     openrouter_vision_model: str = "google/gemma-4-31b-it"
     openrouter_reasoning_model: str = "deepseek/deepseek-v4.1-flash"
     openrouter_embedding_model: str = "baai/bge-m3"
+    openrouter_web_search_model: str = "perplexity/sonar"
     openrouter_site_url: str = "https://localhost:8443"
     openrouter_app_name: str = "PropuestaServiciosAuditor"
     openrouter_timeout_seconds: float = 60.0
@@ -68,6 +69,9 @@ class Settings:
             ),
             openrouter_embedding_model=os.getenv(
                 "OPENROUTER_EMBEDDING_MODEL", "baai/bge-m3"
+            ),
+            openrouter_web_search_model=os.getenv(
+                "OPENROUTER_WEB_SEARCH_MODEL", "perplexity/sonar"
             ),
             openrouter_site_url=os.getenv(
                 "OPENROUTER_SITE_URL", "https://localhost:8443"

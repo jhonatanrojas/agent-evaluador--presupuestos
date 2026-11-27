@@ -546,9 +546,10 @@ class EvaluationManager:
             auditor = DeterministicAuditor(openrouter_client=self.openrouter_client)
             market_researcher = MarketPriceResearcher(
                 vault=self.vault,
+                openrouter_client=self.openrouter_client,
                 enable_live_web=job.enable_live_web,
                 timeout_seconds=4.5,
-                max_concurrency=4,
+                max_concurrency=5,
             )
             ranker = ProposalRanker(
                 auditor=auditor,

@@ -6,6 +6,7 @@ import csv
 import io
 from datetime import datetime
 from typing import Any
+from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 import openpyxl
@@ -140,6 +141,40 @@ def export_report_markdown(report: dict[str, Any]) -> str:
                 lines.append(f"- **{issue['title']}:** {issue['detail']}{ev_txt}")
             lines.append("")
 
+    lines.extend(["", "## 4. Contraste Web de Mercado (Precios Referenciales y Fuentes)", ""])
+    market_rows = [
+        (row.get("provider_name") or row.get("proposal_id"), m)
+        for row in table
+        for m in (row.get("market_references") or [])
+    ]
+    if not market_rows:
+        lines.append("No se registraron consultas de mercado adicionales en este expediente.")
+    else:
+        lines.extend(
+            [
+                "| Proveedor | Componente | Ofertado (USD) | Ref. Mercado (USD) | Brecha % | Modo | Fuentes Consultadas |",
+                "|---|---|---:|---:|---:|---|---|",
+            ]
+        )
+        for prov_name, m in market_rows:
+            ref_val = m.get("market_reference_usd")
+            prop_val = float(m.get("proposed_unit_price_usd") or 0)
+            brecha_val = m.get("brecha_pct")
+            if brecha_val is None and ref_val:
+                brecha_val = ((prop_val - float(ref_val)) / float(ref_val)) * 100.0
+            brecha_str = f"{float(brecha_val):+.1f}%" if brecha_val is not None else "N/D"
+            ref_str = f"${float(ref_val):,.2f}" if ref_val is not None else "N/D"
+            mode_str = m.get("source_mode") or ("cache" if m.get("from_cache") else "fallback")
+            urls_str = ", ".join(
+                f"[{s.get('title') or 'Fuente'}]({s['url']})"
+                for s in (m.get("sources") or [])[:3]
+                if s.get("url")
+            ) or "Referencia local"
+            lines.append(
+                f"| {prov_name} | {m.get('component_label') or m.get('query')} | "
+                f"${prop_val:,.2f} | {ref_str} | {brecha_str} | `{mode_str}` | {urls_str} |"
+            )
+
     return "\n".join(lines)
 
 
@@ -230,18 +265,63 @@ def export_report_pdf(
         story.append(Paragraph("3. Dictamen de Descarte", styles["Heading2"]))
         for v in verdicts:
             reasons_txt = "<br/>".join(
-                f"• <b>{r['title']}:</b> {r['detail']}" for r in v["reasons"]
+                f"• <b>{escape(str(r['title']))}:</b> {escape(str(r['detail']))}"
+                for r in v["reasons"]
             )
             story.append(
                 Paragraph(
-                    f"<b>{v['provider_name']}</b> ({v['proposal_id']})<br/>{reasons_txt}",
+                    f"<b>{escape(str(v['provider_name']))}</b> ({escape(str(v['proposal_id']))})<br/>{reasons_txt}",
                     styles["Normal"],
                 )
             )
             story.append(Spacer(1, 6))
 
+    market_rows = [
+        (row.get("provider_name") or row.get("proposal_id"), m)
+        for row in report.get("comparative_table", [])
+        for m in (row.get("market_references") or [])
+    ]
+    if market_rows:
+        story.append(Spacer(1, 8))
+        story.append(
+            Paragraph(
+                "4. Contraste Web de Mercado (Precios Referenciales y Fuentes)",
+                styles["Heading2"],
+            )
+        )
+        market_style = ParagraphStyle(
+            "SiaeMarketRef",
+            parent=styles["Normal"],
+            fontSize=8,
+            leading=11,
+        )
+        for prov_name, m in market_rows[:18]:
+            ref_val = m.get("market_reference_usd")
+            prop_val = float(m.get("proposed_unit_price_usd") or 0)
+            brecha_val = m.get("brecha_pct")
+            if brecha_val is None and ref_val:
+                brecha_val = ((prop_val - float(ref_val)) / float(ref_val)) * 100.0
+            brecha_str = f"{float(brecha_val):+.1f}%" if brecha_val is not None else "N/D"
+            ref_str = f"${float(ref_val):,.2f}" if ref_val is not None else "N/D"
+            mode_str = m.get("source_mode") or ("cache" if m.get("from_cache") else "fallback")
+            urls_html = ", ".join(
+                escape(str(s.get("url")))
+                for s in (m.get("sources") or [])[:3]
+                if s.get("url")
+            )
+            urls_line = f"<br/>Fuentes: {urls_html}" if urls_html else ""
+            story.append(
+                Paragraph(
+                    f"• <b>{escape(str(prov_name))}</b> — {escape(str(m.get('component_label') or m.get('query')))}: "
+                    f"Ofertado <b>${prop_val:,.2f}</b> vs Ref. <b>{ref_str}</b> "
+                    f"(Brecha: <b>{brecha_str}</b>, Modo: {escape(str(mode_str))}){urls_line}",
+                    market_style,
+                )
+            )
+            story.append(Spacer(1, 3))
+
     story.append(Spacer(1, 18))
-    story.append(Paragraph("4. Firmas de Revisión y Aprobación del Comité", styles["Heading2"]))
+    story.append(Paragraph("5. Firmas de Revisión y Aprobación del Comité", styles["Heading2"]))
     sign_table = Table(
         [
             [

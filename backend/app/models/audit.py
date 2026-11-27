@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -95,9 +95,14 @@ class MarketPriceReference(StrictModel):
     component_label: str
     proposed_unit_price_usd: Decimal
     market_reference_usd: Decimal | None = None
+    min_usd: Decimal | None = None
+    max_usd: Decimal | None = None
+    brecha_pct: Decimal | None = None
     overprice_ratio: Decimal | None = None
-    sources: list[dict[str, str]] = Field(default_factory=list)
+    sources: list[dict[str, Any]] = Field(default_factory=list)
     from_cache: bool = False
+    source_mode: Literal["web_live", "cache", "fallback"] = "fallback"
+    fetched_at: str = ""
     flagged_overprice: bool = False
 
 

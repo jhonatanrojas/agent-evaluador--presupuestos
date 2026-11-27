@@ -466,62 +466,119 @@ export function ProposalEvidenceContent({
           </p>
         ) : (
           <div className="space-y-2">
-            {marketRefs.map((m, idx) => (
-              <div
-                key={idx}
-                className={`rounded-xl p-3.5 border text-xs flex flex-wrap items-center justify-between gap-3 ${
-                  m.flagged_overprice
-                    ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-100'
-                    : 'bg-slate-50 border-slate-200 text-slate-800 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-200'
-                }`}
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="font-semibold text-slate-900 dark:text-white">
-                    {cleanText(m.component_label, m.query)}
-                  </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
-                    Cotizado:{' '}
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      {formatUsd(m.proposed_unit_price_usd)}
-                    </strong>{' '}
-                    · Ref. Mercado:{' '}
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      {m.market_reference_usd != null ? formatUsd(m.market_reference_usd) : 'N/D'}
-                    </strong>
-                    {m.overprice_ratio != null && (
-                      <span className="ml-1.5 font-mono">
-                        (Ratio {Number(m.overprice_ratio).toFixed(2)}x)
-                      </span>
-                    )}
-                  </div>
-                  {m.sources?.length > 0 && (
-                    <div className="flex flex-wrap gap-2.5 pt-0.5">
-                      {m.sources.slice(0, 3).map((src, si) => (
-                        <a
-                          key={si}
-                          href={src.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-indigo-700 dark:text-indigo-300 hover:underline font-medium"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          {cleanText(src.title, 'Fuente web')}
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <span
-                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+            {marketRefs.map((m, idx) => {
+              const refNum = m.market_reference_usd != null ? Number(m.market_reference_usd) : null;
+              const propNum = Number(m.proposed_unit_price_usd || 0);
+              const brechaNum =
+                m.brecha_pct != null
+                  ? Number(m.brecha_pct)
+                  : refNum && refNum > 0
+                  ? ((propNum - refNum) / refNum) * 100
+                  : null;
+              const mode = m.source_mode || (m.from_cache ? 'cache' : 'fallback');
+              const modeMeta =
+                mode === 'web_live'
+                  ? {
+                      label: '🌐 Web en Vivo',
+                      cls: 'bg-indigo-50 text-indigo-900 border-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-200 dark:border-indigo-500/30',
+                    }
+                  : mode === 'cache'
+                  ? {
+                      label: '🔒 Caché AES-256',
+                      cls: 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30',
+                    }
+                  : {
+                      label: '📦 Fallback Local',
+                      cls: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+                    };
+
+              return (
+                <div
+                  key={idx}
+                  className={`rounded-xl p-3.5 border text-xs flex flex-wrap items-center justify-between gap-3 ${
                     m.flagged_overprice
-                      ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/60 dark:text-amber-100 dark:border-amber-700'
-                      : 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
+                      ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-100'
+                      : 'bg-slate-50 border-slate-200 text-slate-800 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-200'
                   }`}
                 >
-                  {m.flagged_overprice ? 'Sobreprecio' : 'En rango'}
-                </span>
-              </div>
-            ))}
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {cleanText(m.component_label, m.query)}
+                      </span>
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${modeMeta.cls}`}>
+                        {modeMeta.label}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums flex flex-wrap gap-x-2 gap-y-0.5">
+                      <span>
+                        Cotizado:{' '}
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {formatUsd(propNum)}
+                        </strong>
+                      </span>
+                      <span>
+                        · Ref. Mercado:{' '}
+                        <strong className="font-mono text-slate-900 dark:text-white">
+                          {refNum != null ? formatUsd(refNum) : 'N/D'}
+                        </strong>
+                      </span>
+                      {m.min_usd != null && m.max_usd != null && Number(m.min_usd) !== Number(m.max_usd) && (
+                        <span className="font-mono text-slate-500 dark:text-slate-400">
+                          (Rango {formatUsd(m.min_usd)}–{formatUsd(m.max_usd)})
+                        </span>
+                      )}
+                      {brechaNum != null && (
+                        <span
+                          className={`font-mono font-bold ${
+                            brechaNum > 20
+                              ? 'text-amber-700 dark:text-amber-300'
+                              : brechaNum < 0
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          · Brecha {brechaNum >= 0 ? `+${brechaNum.toFixed(1)}%` : `${brechaNum.toFixed(1)}%`}
+                        </span>
+                      )}
+                      {m.overprice_ratio != null && (
+                        <span className="font-mono">({Number(m.overprice_ratio).toFixed(2)}x)</span>
+                      )}
+                    </div>
+                    {m.sources?.length > 0 && (
+                      <div className="flex flex-wrap gap-2.5 pt-0.5">
+                        {m.sources.slice(0, 3).map((src, si) => (
+                          <a
+                            key={si}
+                            href={src.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-indigo-700 dark:text-indigo-300 hover:underline font-medium"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>{cleanText(src.title, 'Fuente web')}</span>
+                            {src.price_usd != null && (
+                              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                ({formatUsd(src.price_usd)})
+                              </span>
+                            )}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className={`text-xs font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                      m.flagged_overprice
+                        ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/60 dark:text-amber-100 dark:border-amber-700'
+                        : 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
+                    }`}
+                  >
+                    {m.flagged_overprice ? 'Sobreprecio' : 'En rango'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
