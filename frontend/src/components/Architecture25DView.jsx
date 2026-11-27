@@ -325,6 +325,107 @@ const STAGE_TO_MODULE = {
   complete: 'output_committee',
 };
 
+const MODULE_ACCENTS = {
+  ingest: '#2563eb',
+  vault: '#0891b2',
+  shield: '#7c3aed',
+  agent_loop: '#d97706',
+  tco_ranker: '#059669',
+  output_committee: '#10b981',
+};
+
+function normalizeModuleFiles(files) {
+  if (!Array.isArray(files)) return [];
+  return files.map((item, idx) => {
+    if (typeof item === 'string') {
+      const parts = item.split('/');
+      return { path: item, basename: parts[parts.length - 1] || item, loc: 0 };
+    }
+    if (item && typeof item === 'object') {
+      const pathStr = String(item.path || item.basename || `module_${idx}.py`);
+      const parts = pathStr.split('/');
+      return {
+        path: pathStr,
+        basename: String(item.basename || parts[parts.length - 1] || pathStr),
+        loc: Number(item.loc) || 0,
+      };
+    }
+    return { path: String(item ?? `file_${idx}`), basename: String(item ?? `file_${idx}`), loc: 0 };
+  });
+}
+
+function normalizeTelemetryPayload(raw, fallbackDemo) {
+  const source = raw || fallbackDemo;
+  const rt = source?.runtime || {};
+  const demoRt = fallbackDemo?.runtime || {};
+  const rawMetrics = source?.metrics || {};
+
+  const normalizedRuntime = {
+    ...rt,
+    llm_provider: rt.llm_provider || demoRt.llm_provider || 'OpenRouter',
+    llm_model: rt.llm_model || rt.models?.vision || rt.models?.reasoning || demoRt.llm_model || 'openai/gpt-4o-mini',
+    web_search_model: rt.web_search_model || rt.models?.web_search || demoRt.web_search_model || 'perplexity/sonar',
+    encryption_cipher: rt.encryption_cipher || rt.encryption_at_rest || demoRt.encryption_cipher || 'AES-256-GCM',
+    web_search_mode: rt.web_search_mode || rt.web_search?.mode || demoRt.web_search_mode || 'web_live',
+    bcv_rate: Number(rt.bcv_rate ?? rt.bcv_rate_usd_ves ?? rawMetrics.bcv_rate ?? demoRt.bcv_rate ?? 394.82),
+    audit_chain_valid: rt.audit_chain_valid ?? rawMetrics.audit_chain_valid ?? demoRt.audit_chain_valid ?? true,
+  };
+
+  const demoById = Object.fromEntries((fallbackDemo?.modules || []).map((dm) => [dm.id, dm]));
+  const rawModules = Array.isArray(source?.modules) && source.modules.length > 0 ? source.modules : fallbackDemo.modules;
+  const normalizedModules = rawModules.map((m) => {
+    const demoMod = demoById[m.id] || {};
+    const files = normalizeModuleFiles(m.files ?? demoMod.files);
+    const totalLoc = files.reduce((acc, f) => acc + (f.loc || 0), 0);
+    const cleanTitle = String(m.title || demoMod.title || m.id || '').replace(/^\d+\.\s*/, '');
+    const cleanShort = String(m.short_label || cleanTitle).replace(/^\d+\.\s*/, '');
+    const kpis = Array.isArray(m.live_kpis) ? m.live_kpis : [];
+    return {
+      ...demoMod,
+      ...m,
+      files,
+      line_count: Number(m.line_count ?? (totalLoc > 0 ? totalLoc : demoMod.line_count)) || 0,
+      accent: m.accent || MODULE_ACCENTS[m.id] || demoMod.accent || '#2563eb',
+      title: cleanTitle,
+      short_label: cleanShort,
+      subtitle: m.subtitle || m.badge || demoMod.subtitle || '',
+      summary: m.summary || m.tech_summary || demoMod.summary || '',
+      metric_value: m.metric_value || kpis[0]?.value || demoMod.metric_value || '',
+      live_kpis: kpis,
+    };
+  });
+
+  const rawInjections = Array.isArray(source?.latest_injections) ? source.latest_injections : [];
+  const normalizedInjections = rawInjections.map((inj) => {
+    const findingTexts = Array.isArray(inj.findings)
+      ? inj.findings
+          .map((f) =>
+            typeof f === 'string'
+              ? f
+              : f && typeof f === 'object'
+              ? f.reason || f.detail || f.snippet || f.location || ''
+              : '',
+          )
+          .filter(Boolean)
+      : [];
+    return {
+      ...inj,
+      summary:
+        inj.summary ||
+        (findingTexts.length > 0 ? findingTexts.join(' · ') : '') ||
+        (inj.severity ? `Severidad: ${inj.severity}` : 'Inyección detectada'),
+    };
+  });
+
+  return {
+    ...source,
+    runtime: normalizedRuntime,
+    metrics: rawMetrics,
+    modules: normalizedModules,
+    latest_injections: normalizedInjections,
+  };
+}
+
 function isoProject(gx, gy, gz, originX, originY, scale) {
   return {
     x: originX + (gx - gy) * ISO_COS * scale,
@@ -711,14 +812,20 @@ export function Architecture25DView({
   const effectiveData = useMemo(() => {
     const hasRealProposals = (telemetry?.metrics?.total_proposals || 0) > 0;
     if (useDemoMode || !hasRealProposals || !telemetry) {
+      const normalizedDemo = normalizeTelemetryPayload(
+        {
+          ...DEMO_ARCHITECTURE_TELEMETRY,
+          runtime: telemetry?.runtime || DEMO_ARCHITECTURE_TELEMETRY.runtime,
+        },
+        DEMO_ARCHITECTURE_TELEMETRY,
+      );
       return {
-        ...DEMO_ARCHITECTURE_TELEMETRY,
-        runtime: telemetry?.runtime || DEMO_ARCHITECTURE_TELEMETRY.runtime,
+        ...normalizedDemo,
         is_demo_fallback: true,
       };
     }
     return {
-      ...telemetry,
+      ...normalizeTelemetryPayload(telemetry, DEMO_ARCHITECTURE_TELEMETRY),
       is_demo_fallback: false,
     };
   }, [telemetry, useDemoMode]);
@@ -2020,6 +2127,21 @@ export function Architecture25DView({
           {selectedModule.summary}
         </p>
 
+        {/* KPIs reales en vivo del modulo */}
+        {Array.isArray(selectedModule.live_kpis) && selectedModule.live_kpis.length > 0 && (
+          <div className="grid grid-cols-3 gap-2">
+            {selectedModule.live_kpis.map((kpi, idx) => (
+              <div
+                key={kpi?.label || `kpi-${idx}`}
+                className={`rounded-xl border px-2.5 py-2 ${subSurface}`}
+              >
+                <p className={`text-[11px] font-semibold truncate ${mutedText}`}>{kpi?.label || 'Métrica'}</p>
+                <p className="text-xs sm:text-sm font-extrabold truncate mt-0.5">{kpi?.value ?? '-'}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Archivos fuente reales del repositorio */}
         <div className={`rounded-xl border p-3.5 ${subSurface}`}>
           <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -2030,15 +2152,17 @@ export function Architecture25DView({
             <span>{selectedModule.line_count} LOC</span>
           </div>
           <div className="space-y-1.5 font-mono text-xs sm:text-sm">
-            {(selectedModule.files || []).map((filePath) => (
+            {(selectedModule.files || []).map((fileItem, idx) => (
               <div
-                key={filePath}
+                key={fileItem?.path || `file-${idx}`}
                 className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
                   isDark ? 'bg-slate-900/90 text-sky-300' : 'bg-white text-sky-700 border border-slate-200'
                 }`}
               >
-                <span className="truncate">{filePath}</span>
-                <span className="ml-2 shrink-0 text-[11px] font-bold text-emerald-500">ACTIVO</span>
+                <span className="truncate">{fileItem?.path || ''}</span>
+                <span className="ml-2 shrink-0 text-[11px] font-bold text-emerald-500">
+                  {fileItem?.loc > 0 ? `${fileItem.loc} LOC` : 'ACTIVO'}
+                </span>
               </div>
             ))}
           </div>
@@ -2070,9 +2194,9 @@ export function Architecture25DView({
               </span>
             </div>
             <div className="space-y-2">
-              {topPodium.map((winner) => (
+              {topPodium.map((winner, idx) => (
                 <div
-                  key={winner.proposal_id}
+                  key={winner.proposal_id || `win-${idx}`}
                   className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
                     isDark ? 'border-slate-700 bg-slate-900/80' : 'border-emerald-200 bg-white'
                   }`}
@@ -2464,7 +2588,7 @@ export function Architecture25DView({
                     }`}
                     style={active ? { backgroundColor: mod.accent, borderColor: mod.accent } : undefined}
                   >
-                    {mod.step}. {mod.title.split(' ')[0]}
+                    {mod.step}. {(mod.short_label || mod.title || '').split(' ')[0]}
                   </button>
                 );
               })}
@@ -2554,11 +2678,11 @@ export function Architecture25DView({
             <div className={`rounded-xl border p-3.5 ${subSurface}`}>
               <div className="flex items-center justify-between gap-2 mb-2">
                 <p className="text-sm font-bold truncate">{latestEval.project_name}</p>
-                {onOpenEvaluation && !effectiveData.is_demo_fallback && latestEval.project_id && (
+                {onOpenEvaluation && !effectiveData.is_demo_fallback && (latestEval.evaluation_id || latestEval.project_id) && (
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenEvaluation(latestEval.project_id);
+                      onOpenEvaluation(latestEval.evaluation_id || latestEval.project_id);
                       if (onToast) onToast('Expediente cargado desde Arquitectura 2.5D', 'info');
                     }}
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-sky-500"
@@ -2569,9 +2693,9 @@ export function Architecture25DView({
                 )}
               </div>
               <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                {(latestEval.proposals || []).slice(0, 6).map((p) => (
+                {(latestEval.proposals || []).slice(0, 6).map((p, idx) => (
                   <div
-                    key={p.proposal_id}
+                    key={p.proposal_id || `prop-${idx}`}
                     className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs sm:text-sm ${
                       isDark ? 'bg-slate-900/80' : 'bg-white border border-slate-200'
                     }`}
