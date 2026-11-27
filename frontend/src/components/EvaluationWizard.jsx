@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   FileText,
   UploadCloud,
+  FolderOpen,
   Globe,
   AlertCircle,
   MapPin,
@@ -23,6 +24,50 @@ import { MULTIMODAL_BADGE, formatFileSize, getExt } from '../utils/format';
 import { AgentTracePanel } from './AgentTracePanel';
 
 const ALLOWED_EXTS = new Set(['pdf', 'xlsx', 'jpg', 'jpeg', 'png']);
+
+async function collectFilesFromDataTransfer(dataTransfer) {
+  const items = Array.from(dataTransfer?.items || []);
+  const entries = items
+    .map((item) => (typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null))
+    .filter(Boolean);
+
+  if (entries.length === 0) {
+    return Array.from(dataTransfer?.files || []);
+  }
+
+  const readEntry = (entry) =>
+    new Promise((resolve) => {
+      if (entry.isFile) {
+        entry.file(
+          (f) => resolve([f]),
+          () => resolve([])
+        );
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const all = [];
+        const readNext = () => {
+          reader.readEntries(
+            async (batch) => {
+              if (!batch.length) {
+                resolve(all);
+                return;
+              }
+              const nested = await Promise.all(batch.map(readEntry));
+              for (const list of nested) all.push(...list);
+              readNext();
+            },
+            () => resolve(all)
+          );
+        };
+        readNext();
+      } else {
+        resolve([]);
+      }
+    });
+
+  const nestedFiles = await Promise.all(entries.map(readEntry));
+  return nestedFiles.flat();
+}
 
 const WIZARD_STEPS = [
   { id: 1, title: '1. Contexto y TdR', desc: 'Parámetros base y proyecto.pdf', icon: FileText },
@@ -70,6 +115,7 @@ export function EvaluationWizard({
 
   const tdrInputRef = useRef(null);
   const proposalsInputRef = useRef(null);
+  const folderInputRef = useRef(null);
 
   const role = currentUser?.role;
   const isAuditor = role === 'auditor';
@@ -103,12 +149,8 @@ export function EvaluationWizard({
     setProposalFiles(merged);
   };
 
-  const handleTdrDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragTdr(false);
+  const handleTdrSelected = (file) => {
     setDropWarning('');
-    const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     if (getExt(file.name) !== 'pdf') {
       setDropWarning(`El documento base TdR debe ser PDF (recibido: ${file.name}).`);
@@ -117,12 +159,20 @@ export function EvaluationWizard({
     setProjectFile(file);
   };
 
-  const handleProposalsDrop = (e) => {
+  const handleTdrDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragTdr(false);
+    handleTdrSelected(e.dataTransfer?.files?.[0]);
+  };
+
+  const handleProposalsDrop = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     setDragProposals(false);
-    if (e.dataTransfer?.files?.length) {
-      handleProposalsAdded(e.dataTransfer.files);
+    const files = await collectFilesFromDataTransfer(e.dataTransfer);
+    if (files.length > 0) {
+      handleProposalsAdded(files);
     }
   };
 
@@ -332,9 +382,12 @@ export function EvaluationWizard({
             <input
               ref={tdrInputRef}
               type="file"
-              accept=".pdf"
+              accept=".pdf,application/pdf"
               className="hidden"
-              onChange={(e) => setProjectFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                handleTdrSelected(e.target.files?.[0] || null);
+                e.target.value = '';
+              }}
             />
 
             {projectFile ? (
@@ -497,7 +550,18 @@ export function EvaluationWizard({
             ref={proposalsInputRef}
             type="file"
             multiple
-            accept=".pdf,.xlsx,.jpg,.jpeg,.png"
+            className="hidden"
+            onChange={(e) => {
+              handleProposalsAdded(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={folderInputRef}
+            type="file"
+            webkitdirectory=""
+            directory=""
+            multiple
             className="hidden"
             onChange={(e) => {
               handleProposalsAdded(e.target.files);
@@ -534,7 +598,7 @@ export function EvaluationWizard({
           >
             <UploadCloud className="w-9 h-9 mb-2.5 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
             <span className="text-sm font-bold text-slate-900 dark:text-white text-center">
-              Arrastra múltiples propuestas aquí o haz clic para explorar
+              Arrastra archivos o una carpeta completa aquí, o haz clic para explorar
             </span>
             <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
               {['pdf', 'xlsx', 'jpg', 'png'].map((ext) => {
@@ -550,6 +614,17 @@ export function EvaluationWizard({
                 );
               })}
             </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                folderInputRef.current?.click();
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 shadow-sm transition"
+            >
+              <FolderOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
+              <span>Seleccionar carpeta completa (ej. propuestas/)</span>
+            </button>
           </div>
 
           {dropWarning && (
