@@ -1,49 +1,49 @@
 {
   "reto": "propuesta_servicios",
   "repositorio": "grupo/usb/usb_grupo5/propuesta_servicios",
-  "commit": "0da0475b14a84f5bd212328bb64e705c706eb586",
-  "inicio": "2026-11-26T17:46:43-04:00",
-  "fin": "2026-11-26T17:47:02-04:00",
+  "commit": "800df1e53cb4ee558a371953491c9b30b606ce2f",
+  "inicio": "2026-11-27T12:48:42-04:00",
+  "fin": "2026-11-27T12:49:10-04:00",
   "procesados": [
     {
       "archivo": "Propuesta_131_ReTech_Outlet_Venezuela_CA.pdf",
-      "hora": "2026-11-26T17:46:45-04:00"
+      "hora": "2026-11-27T12:48:43-04:00"
     },
     {
       "archivo": "Propuesta_331_Mayorista_Sin_Fronteras_CA.png",
-      "hora": "2026-11-26T17:46:51-04:00"
+      "hora": "2026-11-27T12:48:50-04:00"
     },
     {
       "archivo": "Propuesta_602_Krypton_Ingenieria_CA.png",
-      "hora": "2026-11-26T17:46:52-04:00"
+      "hora": "2026-11-27T12:48:55-04:00"
     },
     {
       "archivo": "Propuesta_638_TecnoAndes_Soluciones_CA.xlsx",
-      "hora": "2026-11-26T17:46:45-04:00"
+      "hora": "2026-11-27T12:48:43-04:00"
     },
     {
       "archivo": "Propuesta_734_Inversiones_Elite_Tech_2026_CA.xlsx",
-      "hora": "2026-11-26T17:46:45-04:00"
+      "hora": "2026-11-27T12:48:43-04:00"
     },
     {
       "archivo": "Propuesta_832_Sistemas_del_Valle_CA.jpg",
-      "hora": "2026-11-26T17:46:52-04:00"
+      "hora": "2026-11-27T12:48:48-04:00"
     },
     {
       "archivo": "Propuesta_841_Avila_Hardware__Redes_CA.png",
-      "hora": "2026-11-26T17:46:50-04:00"
+      "hora": "2026-11-27T12:48:50-04:00"
     },
     {
       "archivo": "Propuesta_898_Distribuidora_10x10_Tech_CA.png",
-      "hora": "2026-11-26T17:46:49-04:00"
+      "hora": "2026-11-27T12:48:49-04:00"
     },
     {
       "archivo": "Propuesta_923_Grupo_Digital_Miranda_CA.pdf",
-      "hora": "2026-11-26T17:46:47-04:00"
+      "hora": "2026-11-27T12:48:43-04:00"
     },
     {
       "archivo": "Propuesta_975_Ofertas_Express_Digital_CA.jpg",
-      "hora": "2026-11-26T17:47:02-04:00"
+      "hora": "2026-11-27T12:48:54-04:00"
     }
   ],
   "ranking": [
