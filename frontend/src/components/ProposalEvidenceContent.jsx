@@ -1,0 +1,523 @@
+import React from 'react';
+import {
+  ShieldAlert,
+  Cpu,
+  Zap,
+  Globe,
+  Calculator,
+  ExternalLink,
+  AlertTriangle,
+  FileWarning,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import {
+  DISCARD_CAUSE_META,
+  PROTECTION_META,
+  cleanText,
+  computeAccountingBreakdown,
+  formatMoney,
+  formatUsd,
+  formatVes,
+} from '../utils/format';
+
+export function ProposalEvidenceContent({
+  proposal,
+  validRank = null,
+  bcvRate = 50,
+  currencyMode = 'dual',
+}) {
+  if (!proposal) return null;
+
+  const rif = cleanText(proposal.provider_rif, 'Sin RIF registrado');
+  const city = cleanText(proposal.provider_city, 'Sin ubicación registrada');
+  const warranty = cleanText(proposal.warranty, 'No especificada');
+  const paymentTerms = cleanText(proposal.payment_terms, 'No especificadas');
+  const notes = cleanText(proposal.notes);
+
+  const lineItems = proposal.line_items || [];
+  const arithmetic = proposal.arithmetic || {};
+  const hardware = proposal.hardware || {};
+  const power = proposal.power || {};
+  const marketRefs = proposal.market_references || [];
+  const injection = proposal.injection_report || {};
+  const hiddenSegments = injection.hidden_text_segments || [];
+  const findings = injection.findings || [];
+
+  const declaredVes = (proposal.declared_total_usd || 0) * (bcvRate || 50);
+  const acct = computeAccountingBreakdown(proposal);
+
+  return (
+    <div className="space-y-6">
+      {/* Cabecera resumida */}
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {proposal.status === 'valid' ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {(validRank || proposal.rank_position) === 1
+                  ? 'Recomendada #1 · Válida'
+                  : `Válida #${validRank || proposal.rank_position}`}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-900 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-100 dark:border-rose-800">
+                <XCircle className="w-3.5 h-3.5" /> Descalificada
+              </span>
+            )}
+          </div>
+          <h4 className="text-lg font-bold text-slate-900 dark:text-white">
+            {cleanText(proposal.provider_name, proposal.proposal_id)}
+          </h4>
+          <p className="text-xs font-mono text-slate-600 dark:text-slate-400">
+            {proposal.filename || proposal.proposal_id} · RIF: {rif} · {city}
+          </p>
+        </div>
+      </div>
+
+      {/* Resumen Financiero Exacto */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+            Monto Declarado
+          </div>
+          <div className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+            {formatMoney(acct.declared, declaredVes, currencyMode)}
+          </div>
+          {acct.includedLogistics > 0 && (
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              Incluye {formatUsd(acct.includedLogistics)} logística
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+            Ajustes Letra Pequeña
+          </div>
+          <div
+            className={`text-base font-bold font-mono tabular-nums mt-1 ${
+              acct.netDelta > 0
+                ? 'text-amber-800 dark:text-amber-300'
+                : acct.netDelta < 0
+                ? 'text-rose-700 dark:text-rose-300'
+                : 'text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            {acct.netDelta > 0 ? `+${formatUsd(acct.netDelta)}` : formatUsd(acct.netDelta)}
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            Fletes {formatUsd(acct.unincludedFreight)} · Rec./IVA {formatUsd(acct.additionalRecTax)}
+          </div>
+        </div>
+
+        <div className="rounded-xl p-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+          <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+            Costo Total Real (TCO)
+          </div>
+          <div className="text-base font-extrabold font-mono tabular-nums text-emerald-800 dark:text-emerald-300 mt-1">
+            {formatMoney(proposal.tco_usd, proposal.tco_ves, currencyMode)}
+          </div>
+        </div>
+      </div>
+
+      {/* Evidencia Forense de Prompt Injection / Texto Oculto */}
+      {(injection.detected || hiddenSegments.length > 0 || findings.length > 0) && (
+        <section className="rounded-xl border-2 border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-rose-900 dark:text-rose-100 font-bold text-sm">
+              <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+              <span>Caja Forense: Prompt Injection Neutralizado</span>
+            </div>
+            <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded bg-rose-200 text-rose-900 dark:bg-rose-800 dark:text-rose-100">
+              Severidad: {cleanText(injection.severity, 'alta')}
+            </span>
+          </div>
+          <p className="text-xs text-rose-900 dark:text-rose-200">
+            Contenido oculto o manipulador interceptado antes de enviarse al modelo evaluador:
+          </p>
+          {findings.map((f, idx) => (
+            <div
+              key={idx}
+              className="rounded-lg bg-white dark:bg-slate-950 border border-rose-200 dark:border-rose-800 p-3 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-rose-800 dark:text-rose-300">
+                  {cleanText(f.source)} · {cleanText(f.location)}
+                </span>
+                <span className="text-slate-600 dark:text-slate-400">{cleanText(f.reason)}</span>
+              </div>
+              <pre className="text-xs font-mono whitespace-pre-wrap break-words bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-100 p-2.5 rounded-lg border border-rose-200 dark:border-rose-800 select-all">
+                {cleanText(f.snippet, '(fragmento oculto neutralizado)')}
+              </pre>
+            </div>
+          ))}
+          {findings.length === 0 && hiddenSegments.length > 0 && (
+            <pre className="text-xs font-mono whitespace-pre-wrap break-words bg-white dark:bg-slate-950 text-rose-900 dark:text-rose-100 p-3 rounded-lg border border-rose-200 dark:border-rose-800">
+              {hiddenSegments.join('\n---\n')}
+            </pre>
+          )}
+        </section>
+      )}
+
+      {/* Causales oficiales de descarte */}
+      {proposal.discard_reasons?.length > 0 && (
+        <section className="space-y-2.5">
+          <h5 className="text-xs font-bold uppercase tracking-wider text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+            <FileWarning className="w-4 h-4" /> Causales Oficiales de Descarte
+          </h5>
+          <div className="space-y-2">
+            {proposal.discard_reasons.map((r, idx) => {
+              const meta = DISCARD_CAUSE_META[r.code] || {
+                label: cleanText(r.title, 'Causal'),
+                icon: '⚠️',
+                cls: 'bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-800',
+              };
+              return (
+                <div
+                  key={idx}
+                  className="rounded-xl p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1.5"
+                >
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-md border ${meta.cls}`}
+                  >
+                    <span>{meta.icon}</span>
+                    <span>{meta.label}</span>
+                  </span>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {cleanText(r.title)}
+                  </div>
+                  <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
+                    {cleanText(r.detail)}
+                  </p>
+                  {cleanText(r.evidence) && (
+                    <div className="text-xs font-mono bg-white dark:bg-slate-950 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200">
+                      Evidencia: {cleanText(r.evidence)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Prueba Matemática (Cant × Unit = Subtotal) */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+            <Calculator className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            Prueba Matemática Python (Decimal Exacto)
+          </h5>
+          {typeof arithmetic.passed === 'boolean' && (
+            <span
+              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
+                arithmetic.passed
+                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
+                  : 'bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-950/60 dark:text-rose-100 dark:border-rose-800'
+              }`}
+            >
+              {arithmetic.passed ? 'Aritmética Exacta' : 'Error Aritmético'}
+            </span>
+          )}
+        </div>
+
+        {lineItems.length > 0 ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 uppercase">
+                <tr>
+                  <th className="py-2.5 px-3">Ítem / Especificación</th>
+                  <th className="py-2.5 px-2 text-right">Cant.</th>
+                  <th className="py-2.5 px-2 text-right">P. Unit.</th>
+                  <th className="py-2.5 px-2 text-right">Declarado</th>
+                  <th className="py-2.5 px-2 text-right">Calculado</th>
+                  <th className="py-2.5 px-2 text-center">Check</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {lineItems.map((it, idx) => (
+                  <tr
+                    key={idx}
+                    className={
+                      it.arithmetic_ok === false
+                        ? 'bg-rose-50 dark:bg-rose-950/40'
+                        : 'bg-white dark:bg-slate-900'
+                    }
+                  >
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {cleanText(it.item_name, 'Ítem')}
+                      </div>
+                      {cleanText(it.specification) && (
+                        <div className="text-xs text-slate-600 dark:text-slate-400">
+                          {cleanText(it.specification)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">{it.quantity}</td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">
+                      {formatUsd(it.unit_price)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">
+                      {it.declared_subtotal != null ? formatUsd(it.declared_subtotal) : '—'}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                      {it.computed_subtotal != null ? formatUsd(it.computed_subtotal) : '—'}
+                    </td>
+                    <td className="py-2.5 px-2 text-center font-bold">
+                      {it.arithmetic_ok === false ? (
+                        <span className="text-rose-700 dark:text-rose-300">Error</span>
+                      ) : (
+                        <span className="text-emerald-700 dark:text-emerald-300">OK</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            No se registraron líneas detalladas adicionales para esta evaluación.
+          </p>
+        )}
+
+        {arithmetic.line_errors?.length > 0 && (
+          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-900 dark:text-rose-100 space-y-1">
+            {arithmetic.line_errors.map((err, i) => (
+              <div key={i}>• {err}</div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Desglose TCO Paso a Paso */}
+      <section className="space-y-2.5">
+        <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+          Desglose Financiero Paso a Paso (TCO BCV)
+        </h5>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {(proposal.steps || []).map((s, idx) => {
+            const usd = Number(s.amount_usd || 0);
+            const ves = usd * (bcvRate || 50);
+            return (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+              >
+                <span className="text-slate-700 dark:text-slate-300">{cleanText(s.concept)}</span>
+                <span className="font-mono tabular-nums font-semibold text-emerald-800 dark:text-emerald-300 shrink-0 text-right">
+                  {currencyMode === 'ves'
+                    ? formatVes(ves)
+                    : currencyMode === 'dual'
+                    ? `${formatUsd(usd)} · ${formatVes(ves)}`
+                    : formatUsd(usd)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Hardware y Protección Eléctrica */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-xl p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> Hardware Detectado
+            </h5>
+            {typeof hardware.passed === 'boolean' && (
+              <span
+                className={`text-xs font-bold ${
+                  hardware.passed
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {hardware.passed ? 'Compatible' : 'Incompatible'}
+              </span>
+            )}
+          </div>
+          <dl className="space-y-1.5 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">CPU:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {cleanText(hardware.detected_cpu, 'No detallado')}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Placa Madre:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {cleanText(hardware.detected_motherboard, 'No detallada')}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Memoria RAM:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {cleanText(hardware.detected_ram, 'No detallada')}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">GPU:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {cleanText(hardware.detected_gpu, 'Integrada / No detallada')}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Gabinete:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {cleanText(hardware.detected_case, 'No detallado')}
+              </dd>
+            </div>
+          </dl>
+          {hardware.issues?.length > 0 && (
+            <div className="pt-1 text-xs text-rose-800 dark:text-rose-200 space-y-0.5">
+              {hardware.issues.map((iss, idx) => (
+                <div key={idx}>• {iss}</div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Zap className="w-4 h-4 text-amber-500" /> Protección y Garantía
+            </h5>
+            {typeof power.passed === 'boolean' && (
+              <span
+                className={`text-xs font-bold ${
+                  power.passed
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {power.passed ? 'Adecuada' : 'Insuficiente'}
+              </span>
+            )}
+          </div>
+          <dl className="space-y-1.5 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Protección:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">
+                {PROTECTION_META[proposal.protection_type] || PROTECTION_META.unknown}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Consumo / PSU:</dt>
+              <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
+                {power.estimated_pc_watts ? `${power.estimated_pc_watts}W est.` : 'N/D'} /{' '}
+                {power.detected_psu_watts ? `${power.detected_psu_watts}W PSU` : 'N/D'}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">UPS / AVR:</dt>
+              <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
+                {power.detected_ups_va ? `${power.detected_ups_va} VA` : 'N/D'}
+                {power.detected_ups_watts ? ` (${power.detected_ups_watts}W)` : ''}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Garantía:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">{warranty}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-600 dark:text-slate-400">Pago:</dt>
+              <dd className="font-medium text-slate-900 dark:text-white text-right">{paymentTerms}</dd>
+            </div>
+          </dl>
+          {power.issues?.length > 0 && (
+            <div className="pt-1 text-xs text-rose-800 dark:text-rose-200 space-y-0.5">
+              {power.issues.map((iss, idx) => (
+                <div key={idx}>• {iss}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {notes && (
+        <div className="rounded-xl p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-100 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+          <div>
+            <span className="font-bold">Notas / Letra Pequeña Detectada: </span>
+            <span>{notes}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Contraste Web de Mercado */}
+      <section className="space-y-2.5">
+        <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+          <Globe className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+          Contraste de Precios Unitarios vs Mercado
+        </h5>
+        {marketRefs.length === 0 ? (
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Sin referencias de mercado adicionales registradas para esta propuesta.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {marketRefs.map((m, idx) => (
+              <div
+                key={idx}
+                className={`rounded-xl p-3.5 border text-xs flex flex-wrap items-center justify-between gap-3 ${
+                  m.flagged_overprice
+                    ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-800 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-200'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-slate-900 dark:text-white">
+                    {cleanText(m.component_label, m.query)}
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                    Cotizado:{' '}
+                    <strong className="font-mono text-slate-900 dark:text-white">
+                      {formatUsd(m.proposed_unit_price_usd)}
+                    </strong>{' '}
+                    · Ref. Mercado:{' '}
+                    <strong className="font-mono text-slate-900 dark:text-white">
+                      {m.market_reference_usd != null ? formatUsd(m.market_reference_usd) : 'N/D'}
+                    </strong>
+                    {m.overprice_ratio != null && (
+                      <span className="ml-1.5 font-mono">
+                        (Ratio {Number(m.overprice_ratio).toFixed(2)}x)
+                      </span>
+                    )}
+                  </div>
+                  {m.sources?.length > 0 && (
+                    <div className="flex flex-wrap gap-2.5 pt-0.5">
+                      {m.sources.slice(0, 3).map((src, si) => (
+                        <a
+                          key={si}
+                          href={src.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-indigo-700 dark:text-indigo-300 hover:underline font-medium"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          {cleanText(src.title, 'Fuente web')}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <span
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                    m.flagged_overprice
+                      ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/60 dark:text-amber-100 dark:border-amber-700'
+                      : 'bg-emerald-50 text-emerald-900 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-200 dark:border-emerald-500/30'
+                  }`}
+                >
+                  {m.flagged_overprice ? 'Sobreprecio' : 'En rango'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
