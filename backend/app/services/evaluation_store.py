@@ -18,6 +18,7 @@ from app.models.audit import ProposalEvaluation
 from app.models.proposal import IngestedProposal, ProjectRequirement
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.security.vault import VaultService, sanitize_filename
+from app.services.agent_graph import ProposalAgentOrchestrator
 from app.services.collusion_detector import analyze_batch_collusion
 from app.services.deterministic_auditor import DeterministicAuditor
 from app.services.exporter import export_report_markdown, export_report_pdf
@@ -571,152 +572,82 @@ class EvaluationManager:
             completed_count = 0
             ingested_by_id: dict[str, IngestedProposal] = {}
             raw_files_by_id: dict[str, tuple[str, bytes]] = {}
+            agent_states_by_id: dict[str, dict[str, Any]] = {}
             processed_timestamps: list[dict[str, str]] = []
+
+            def _progress_for_stage(stage: str, done_n: int) -> int:
+                base_map = {
+                    "graph": 16,
+                    "ingest": 18,
+                    "shield": 20,
+                    "tool_call": 22,
+                    "ocr_reverify": 23,
+                    "arithmetic": 24,
+                    "hardware": 26,
+                    "market": 28,
+                    "financial": 30,
+                }
+                base = base_map.get(stage, 20)
+                return min(86, base + int((done_n / max(1, total)) * 55))
+
+            def _graph_event_callback(
+                *,
+                stage: str,
+                message: str,
+                level: str = "info",
+                proposal_id: str | None = None,
+                details: dict[str, Any] | None = None,
+            ) -> None:
+                merged_details = dict(details or {})
+                merged_details.setdefault("completed", completed_count)
+                merged_details.setdefault("total", total)
+                self._emit_event(
+                    job,
+                    event_type="trace",
+                    stage=stage,
+                    level=level,
+                    proposal_id=proposal_id,
+                    message=message,
+                    progress_pct=_progress_for_stage(stage, completed_count),
+                    details=merged_details,
+                )
+
+            orchestrator = ProposalAgentOrchestrator(
+                ingestor=self.ingestor,
+                auditor=auditor,
+                market_researcher=market_researcher,
+                financial_normalizer=self.financial_normalizer,
+                ranker=ranker,
+                openrouter_client=self.openrouter_client,
+                event_callback=_graph_event_callback,
+            )
 
             async def _process_ref(ref: UploadedProposalRef) -> ProposalEvaluation:
                 nonlocal completed_count
                 async with sem:
                     raw_bytes = self.vault.load_encrypted_file(ref.vault_blob_path)
-                    prop: IngestedProposal = await self.ingestor.ingest_proposal(
-                        raw_bytes, filename=ref.filename
+                    state = await orchestrator.run_proposal(
+                        raw_bytes=raw_bytes,
+                        filename=ref.filename,
+                        project=project.project_requirement,
+                        project_location=project.location,
+                        bcv_rate=bcv_rate,
+                        enable_llm_tool_loop=job.use_llm_crosscheck,
                     )
+                    assert state.proposal is not None
+                    assert state.evaluation is not None
+                    prop = state.proposal
+                    ev = state.evaluation
                     ingested_by_id[prop.proposal_id] = prop
                     raw_files_by_id[prop.proposal_id] = (ref.filename, raw_bytes)
-
-                    self._emit_event(
-                        job,
-                        event_type="trace",
-                        stage="ingest",
-                        proposal_id=prop.proposal_id,
-                        message=(
-                            f"Extracción multimodal ({prop.source_format.upper()}) de '{prop.filename}': "
-                            f"{len(prop.line_items)} ítem(s) extraídos."
-                        ),
-                        progress_pct=min(70, 18 + int((completed_count / max(1, total)) * 45)),
-                        details={"completed": completed_count, "total": total},
-                    )
-
-                    if prop.injection_report.auto_discard:
-                        self._emit_event(
-                            job,
-                            event_type="trace",
-                            stage="shield",
-                            level="alert",
-                            proposal_id=prop.proposal_id,
-                            message=(
-                                f"ALERTA Prompt Injection neutralizada en '{prop.filename}': "
-                                "propuesta marcada para descarte automático."
-                            ),
-                            progress_pct=min(72, 20 + int((completed_count / max(1, total)) * 48)),
-                        )
-                    else:
-                        self._emit_event(
-                            job,
-                            event_type="trace",
-                            stage="shield",
-                            level="success",
-                            proposal_id=prop.proposal_id,
-                            message=f"Escudo Anti-Injection verificado sin anomalías en '{prop.filename}'.",
-                            progress_pct=min(72, 20 + int((completed_count / max(1, total)) * 48)),
-                        )
-
-                    financial = self.financial_normalizer.normalize_proposal(
-                        prop,
-                        project_location=project.location,
-                        bcv_rate_usd_ves=bcv_rate,
-                    )
-                    market_refs = await market_researcher.research_proposal(prop)
-                    extra = []
-                    if job.use_llm_crosscheck:
-                        extra = await auditor.cross_check_with_openrouter(prop)
-
-                    ev = ranker.build_evaluation(
-                        proposal=prop,
-                        project=project.project_requirement,
-                        market_refs=market_refs,
-                        financial=financial,
-                        extra_issues=extra,
-                    )
-
-                    if ev.arithmetic.passed:
-                        self._emit_event(
-                            job,
-                            event_type="trace",
-                            stage="arithmetic",
-                            level="success",
-                            proposal_id=prop.proposal_id,
-                            message=(
-                                f"Aritmética Python (Decimal) exacta para {ev.provider_name}: "
-                                f"${ev.arithmetic.sum_of_subtotals:,.2f}."
-                            ),
-                            progress_pct=min(76, 22 + int((completed_count / max(1, total)) * 50)),
-                        )
-                    else:
-                        self._emit_event(
-                            job,
-                            event_type="trace",
-                            stage="arithmetic",
-                            level="alert",
-                            proposal_id=prop.proposal_id,
-                            message=(
-                                f"Descuadre aritmético detectado en {ev.provider_name}: "
-                                f"diferencia de ${ev.arithmetic.difference:,.2f}."
-                            ),
-                            progress_pct=min(76, 22 + int((completed_count / max(1, total)) * 50)),
-                        )
-
-                    hw_ok = ev.hardware.passed and ev.power.passed
-                    self._emit_event(
-                        job,
-                        event_type="trace",
-                        stage="hardware",
-                        level="success" if hw_ok else "alert",
-                        proposal_id=prop.proposal_id,
-                        message=(
-                            f"Compatibilidad HW y capacidad eléctrica OK para {ev.provider_name}."
-                            if hw_ok
-                            else f"Falla HW/Eléctrica en {ev.provider_name}: "
-                            + (ev.hardware.issues[0] if ev.hardware.issues else (ev.power.issues[0] if ev.power.issues else "incompatibilidad"))
-                        ),
-                        progress_pct=min(80, 24 + int((completed_count / max(1, total)) * 52)),
-                    )
-
-                    flagged_over = any(m.flagged_overprice for m in ev.market_references)
-                    self._emit_event(
-                        job,
-                        event_type="trace",
-                        stage="market",
-                        level="warning" if flagged_over else "info",
-                        proposal_id=prop.proposal_id,
-                        message=(
-                            f"Contraste de mercado para {ev.provider_name}: "
-                            + (
-                                "alerta de sobreprecio respecto a referencias."
-                                if flagged_over
-                                else f"{len(ev.market_references)} componente(s) contrastados dentro de rango."
-                            )
-                        ),
-                        progress_pct=min(83, 26 + int((completed_count / max(1, total)) * 54)),
-                    )
-
-                    has_extras = (
-                        ev.financial.shipping_freight_usd
-                        + ev.financial.installation_usd
-                        + ev.financial.hidden_surcharges_usd
-                    ) > Decimal("0.00")
-                    self._emit_event(
-                        job,
-                        event_type="trace",
-                        stage="financial",
-                        level="warning" if ev.financial.hidden_surcharges_usd > Decimal("0.00") else "info",
-                        proposal_id=prop.proposal_id,
-                        message=(
-                            f"TCO BCV de {ev.provider_name}: ${ev.financial.tco_usd:,.2f} USD "
-                            f"(Bs. {ev.financial.tco_ves:,.2f})"
-                            + (" — incluye ajustes/fletes." if has_extras else ".")
-                        ),
-                        progress_pct=min(85, 28 + int((completed_count / max(1, total)) * 55)),
-                    )
+                    agent_states_by_id[prop.proposal_id] = {
+                        "transitions": list(state.transitions),
+                        "tool_calls": list(state.tool_calls_log),
+                        "ocr_reverification_used": state.ocr_retries > 0,
+                        "ocr_reverification_improved": state.ocr_reverification_improved,
+                        "llm_tool_calls_count": state.llm_tool_calls_count,
+                        "agent_reasoning": state.agent_reasoning,
+                    }
 
                     completed_count += 1
                     processed_timestamps.append({"archivo": ref.filename, "hora": _now_iso()})
@@ -793,6 +724,7 @@ class EvaluationManager:
                 raw_files_by_id=raw_files_by_id,
                 duration_seconds=duration_seconds,
                 processed_timestamps=processed_timestamps,
+                agent_states_by_id=agent_states_by_id,
             )
             report["markdown_report"] = export_report_markdown(report)
 
@@ -890,11 +822,13 @@ class EvaluationManager:
         raw_files_by_id: dict[str, tuple[str, bytes]] | None = None,
         duration_seconds: float | None = None,
         processed_timestamps: list[dict[str, str]] | None = None,
+        agent_states_by_id: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         valid_evals = [e for e in ranked if e.status == "valid"]
         discarded_evals = [e for e in ranked if e.status == "discarded"]
         prov_map = provider_records or {}
         ing_map = ingested_by_id or {}
+        agent_map = agent_states_by_id or {}
 
         recommended = None
         if valid_evals:
@@ -1018,6 +952,7 @@ class EvaluationManager:
                     "market_references": [m.model_dump(mode="json") for m in ev.market_references],
                     "discard_reasons": [r.model_dump(mode="json") for r in ev.discard_reasons],
                     "dictamen_summary": ev.dictamen_summary,
+                    "agent_graph": agent_map.get(ev.proposal_id, {}),
                 }
             )
 

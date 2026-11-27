@@ -20,7 +20,10 @@ import { cleanText } from '../utils/format';
 const STAGE_LABELS = {
   init: 'BÓVEDA',
   project: 'PROYECTO',
+  graph: 'GRAFO IA',
   ingest: 'OCR / INGESTA',
+  ocr_reverify: 'RE-OCR',
+  tool_call: 'TOOL CALL',
   shield: 'ESCUDO IA',
   arithmetic: 'ARITMÉTICA',
   hardware: 'HW & ELÉCTRICO',
@@ -36,7 +39,7 @@ const PIPELINE_STAGES = [
   {
     id: 'ingest',
     label: 'Extracción Multimodal / OCR',
-    stages: ['init', 'project', 'ingest'],
+    stages: ['init', 'project', 'ingest', 'ocr_reverify'],
     icon: FileScan,
   },
   {
@@ -66,7 +69,7 @@ const PIPELINE_STAGES = [
   {
     id: 'tco',
     label: 'Cálculo TCO BCV & Ranking',
-    stages: ['financial', 'audit', 'ranking', 'complete'],
+    stages: ['graph', 'tool_call', 'financial', 'audit', 'ranking', 'complete'],
     icon: Scale,
   },
 ];

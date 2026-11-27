@@ -343,6 +343,8 @@ class MultimodalIngestor:
         self,
         source: Path | bytes,
         filename: str | None = None,
+        *,
+        skip_inline_recheck: bool = False,
     ) -> IngestedProposal:
         """Procesa una propuesta individual de forma segura y cifrada."""
         if isinstance(source, Path):
@@ -376,6 +378,7 @@ class MultimodalIngestor:
                 raw_bytes,
                 stored_raw.relative_path,
                 stored_raw.sha256_plaintext,
+                skip_inline_recheck=skip_inline_recheck,
             )
 
         ocr_payload = proposal.model_dump_json(
@@ -810,6 +813,8 @@ class MultimodalIngestor:
         raw_bytes: bytes,
         vault_blob_path: str,
         sha256_hex: str,
+        *,
+        skip_inline_recheck: bool = False,
     ) -> IngestedProposal:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             img.load()
@@ -859,7 +864,11 @@ class MultimodalIngestor:
 
             # Segundo paso acotado si hay discrepancia numérica en la lectura visual inicial
             initial_gap = _arithmetic_gap(line_items, declared_total)
-            if initial_gap is not None and initial_gap > Decimal("0.02"):
+            if (
+                not skip_inline_recheck
+                and initial_gap is not None
+                and initial_gap > Decimal("0.02")
+            ):
                 try:
                     recheck_data = await self.openrouter_client.extract_vision_json(
                         image_bytes=raw_bytes,
@@ -957,3 +966,98 @@ class MultimodalIngestor:
                 )
             )
         return items
+
+    @staticmethod
+    def _count_line_errors(items: list[LineItem]) -> int:
+        errors = 0
+        for item in items:
+            if item.declared_subtotal is not None:
+                expected = (item.quantity * item.unit_price).quantize(Decimal("0.01"))
+                declared = item.declared_subtotal.quantize(Decimal("0.01"))
+                if abs(expected - declared) > Decimal("0.02"):
+                    errors += 1
+        return errors
+
+    async def reverify_visual_arithmetic(
+        self,
+        proposal: IngestedProposal,
+        raw_bytes: bytes,
+        line_errors: list[str],
+        declared_total: Decimal | None = None,
+    ) -> tuple[IngestedProposal, bool]:
+        """Ejecuta 1 pasada focalizada OCR/Visión sobre los números antes de confirmar descarte."""
+        if not (self.openrouter_client and self.openrouter_client.is_configured()):
+            return proposal, False
+
+        is_scanned_pdf = (
+            proposal.source_format == "pdf" and proposal.vision_status == "completed"
+        )
+        if proposal.source_format not in ("jpg", "png") and not is_scanned_pdf:
+            return proposal, False
+
+        image_bytes = raw_bytes
+        mime = "image/jpeg" if proposal.source_format == "jpg" else "image/png"
+        if is_scanned_pdf:
+            doc = fitz.open(stream=raw_bytes, filetype="pdf")
+            try:
+                if len(doc) == 0:
+                    return proposal, False
+                image_bytes = doc[0].get_pixmap(dpi=200).tobytes("png")
+                mime = "image/png"
+            finally:
+                doc.close()
+
+        effective_declared = declared_total if declared_total is not None else proposal.declared_total
+        hints_text = "\n".join(f"- {err}" for err in line_errors[:6]) or "- Discrepancia entre subtotales y total declarado"
+        focused_prompt = (
+            f"{_VISION_RECHECK_PROMPT}\n\n"
+            f"Discrepancias numéricas detectadas inicialmente:\n{hints_text}\n"
+            f"Total declarado observado inicialmente: {effective_declared}\n"
+            "Enfócate ÚNICAMENTE en re-verificar los números de la tabla (cantidad, precio unitario, subtotal y total)."
+        )
+
+        try:
+            recheck_data = await self.openrouter_client.extract_vision_json(
+                image_bytes=image_bytes,
+                mime_type=mime,
+                system_prompt=_VISION_SYSTEM_PROMPT,
+                user_prompt=focused_prompt,
+            )
+        except Exception:
+            return proposal, False
+
+        recheck_items = self._parse_vision_line_items(recheck_data.get("line_items"))
+        if not recheck_items:
+            return proposal, False
+
+        recheck_total = parse_decimal(recheck_data.get("declared_total")) or effective_declared
+        initial_errs = self._count_line_errors(proposal.line_items)
+        recheck_errs = self._count_line_errors(recheck_items)
+        initial_gap = _arithmetic_gap(proposal.line_items, effective_declared)
+        recheck_gap = _arithmetic_gap(recheck_items, recheck_total)
+
+        improved = False
+        if recheck_errs < initial_errs:
+            improved = True
+        elif (
+            recheck_errs <= initial_errs
+            and recheck_gap is not None
+            and initial_gap is not None
+            and recheck_gap < initial_gap
+        ):
+            improved = True
+        elif recheck_errs == 0 and initial_gap is None and recheck_gap == Decimal("0.00"):
+            improved = True
+
+        if not improved:
+            return proposal, False
+
+        updated_meta = {**proposal.metadata, "ocr_reverified": True}
+        updated_prop = proposal.model_copy(
+            update={
+                "line_items": recheck_items,
+                "declared_total": recheck_total,
+                "metadata": updated_meta,
+            }
+        )
+        return updated_prop, True

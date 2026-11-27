@@ -58,6 +58,9 @@ def _parse_json_content(raw_content: str) -> dict[str, Any]:
     return parsed
 
 
+parse_json_content = _parse_json_content
+
+
 class OpenRouterClient:
     """Cliente HTTPX asíncrono con reintentos y semáforo para OpenRouter."""
 
@@ -207,6 +210,33 @@ class OpenRouterClient:
             ],
         }
         return await self._post_chat_completions(payload)
+
+    async def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_choice: str = "auto",
+        model: str | None = None,
+        temperature: float = 0.0,
+    ) -> dict[str, Any]:
+        """Ejecuta una llamada de chat con soporte nativo de Function/Tool Calling."""
+        payload: dict[str, Any] = {
+            "model": model or self.reasoning_model,
+            "temperature": temperature,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": tool_choice,
+        }
+        data = await self._post_with_retry(
+            f"{self.base_url}/chat/completions", payload
+        )
+        choices = data.get("choices") or []
+        if not choices:
+            raise OpenRouterError("Respuesta de OpenRouter sin choices en tool calling.")
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            raise OpenRouterError("Mensaje inválido en respuesta tool calling de OpenRouter.")
+        return message
 
     async def extract_vision_json(
         self,

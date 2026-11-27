@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from app.models.audit import ProposalEvaluation
 from app.models.proposal import ProjectRequirement
 from app.security.vault import VaultService
+from app.services.agent_graph import ProposalAgentOrchestrator
 from app.services.deterministic_auditor import DeterministicAuditor
 from app.services.financial import FinancialNormalizer
 from app.services.ingestor import ALLOWED_EXTENSIONS, MultimodalIngestor
@@ -328,28 +329,29 @@ class BatchRunner:
             else "Caracas"
         )
         sem = asyncio.Semaphore(self.max_concurrency)
+        orchestrator = ProposalAgentOrchestrator(
+            ingestor=self.ingestor,
+            auditor=self.auditor,
+            market_researcher=self.market_researcher,
+            financial_normalizer=self.financial_normalizer,
+            ranker=self.ranker,
+            openrouter_client=self.openrouter_client,
+        )
 
         async def _process_one(path: Path) -> tuple[str, datetime, ProposalEvaluation]:
             async with sem:
-                proposal = await self.ingestor.ingest_proposal(path)
-                financial = self.financial_normalizer.normalize_proposal(
-                    proposal,
-                    project_location=project_loc,
-                    bcv_rate_usd_ves=self.bcv_rate_usd_ves,
-                )
-                market_refs = await self.market_researcher.research_proposal(proposal)
-                extra = []
-                if self.use_llm_crosscheck:
-                    extra = await self.auditor.cross_check_with_openrouter(proposal)
-                evaluation = self.ranker.build_evaluation(
-                    proposal=proposal,
+                raw_bytes = path.read_bytes()
+                state = await orchestrator.run_proposal(
+                    raw_bytes=raw_bytes,
+                    filename=path.name,
                     project=project_req,
-                    market_refs=market_refs,
-                    financial=financial,
-                    extra_issues=extra,
+                    project_location=project_loc,
+                    bcv_rate=self.bcv_rate_usd_ves,
+                    enable_llm_tool_loop=self.use_llm_crosscheck,
                 )
+                assert state.evaluation is not None
                 done_dt = max(now_caracas(), inicio_dt)
-                return path.name, done_dt, evaluation
+                return path.name, done_dt, state.evaluation
 
         processed_results = list(
             await asyncio.gather(*(_process_one(p) for p in proposal_files))
