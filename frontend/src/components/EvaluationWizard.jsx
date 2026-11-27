@@ -24,6 +24,33 @@ import { MULTIMODAL_BADGE, formatFileSize, getExt } from '../utils/format';
 import { AgentTracePanel } from './AgentTracePanel';
 
 const ALLOWED_EXTS = new Set(['pdf', 'xlsx', 'jpg', 'jpeg', 'png']);
+const DANGEROUS_INNER_EXTS = new Set([
+  'php', 'php3', 'php4', 'php5', 'php7', 'pht', 'phtml', 'phar',
+  'sh', 'bash', 'zsh', 'py', 'pl', 'cgi', 'jsp', 'asp', 'aspx',
+  'exe', 'dll', 'so', 'elf', 'bat', 'cmd', 'ps1', 'vbs', 'js', 'mjs',
+  'svg', 'html', 'htm', 'jar',
+]);
+const DANGEROUS_MIME_PREFIXES = [
+  'application/x-php', 'text/x-php', 'application/x-httpd-php',
+  'application/x-sh', 'application/x-shellscript', 'text/x-shellscript',
+  'application/x-executable', 'application/x-msdownload', 'application/x-dosexec',
+  'text/html', 'image/svg+xml', 'application/javascript', 'text/javascript',
+];
+
+function hasDangerousSecurityIssue(file) {
+  const name = String(file?.name || '');
+  const parts = name.toLowerCase().split('.').filter(Boolean);
+  if (parts.length > 2) {
+    const inner = parts.slice(1, -1);
+    const bad = inner.find((p) => DANGEROUS_INNER_EXTS.has(p));
+    if (bad) return `${name} (doble extensión .${bad})`;
+  }
+  const mime = String(file?.type || '').toLowerCase();
+  if (mime && DANGEROUS_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
+    return `${name} (MIME peligroso ${mime})`;
+  }
+  return '';
+}
 
 async function collectFilesFromDataTransfer(dataTransfer) {
   const items = Array.from(dataTransfer?.items || []);
@@ -130,6 +157,11 @@ export function EvaluationWizard({
     const rejected = [];
 
     for (const f of incoming) {
+      const secIssue = hasDangerousSecurityIssue(f);
+      if (secIssue) {
+        rejected.push(secIssue);
+        continue;
+      }
       const ext = getExt(f.name);
       if (!ALLOWED_EXTS.has(ext)) {
         rejected.push(f.name);
@@ -143,7 +175,7 @@ export function EvaluationWizard({
 
     if (rejected.length > 0) {
       setDropWarning(
-        `Formato no soportado omitido: ${rejected.join(', ')}. Solo se admiten PDF, XLSX, JPG/JPEG y PNG.`
+        `Archivo(s) bloqueados o formato no soportado: ${rejected.join(', ')}. Solo se admiten PDF, XLSX, JPG/JPEG y PNG íntegros.`
       );
     }
     setProposalFiles(merged);

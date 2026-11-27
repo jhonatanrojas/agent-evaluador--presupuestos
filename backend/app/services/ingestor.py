@@ -25,10 +25,14 @@ from app.models.proposal import (
     ProjectRequirement,
 )
 from app.security.injection_shield import PromptInjectionShield, sanitize_text
+from app.security.upload_guard import (
+    ALLOWED_EXTENSIONS,
+    UploadSecurityError,
+    validate_uploaded_file,
+)
 from app.security.vault import VaultService, sanitize_filename
 from app.services.openrouter_client import OpenRouterClient
 
-ALLOWED_EXTENSIONS = {".pdf", ".xlsx", ".jpg", ".jpeg", ".png"}
 _RIF_RE = re.compile(r"\b([JVGECP]-\d{6,9}-\d)\b", re.I)
 _REF_RE = re.compile(r"\b(REF[-_ ]?\d+[A-Z0-9-]*)\b", re.I)
 _CELL_REF_RE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
@@ -262,21 +266,19 @@ class MultimodalIngestor:
         self.shield = shield or PromptInjectionShield()
         self.openrouter_client = openrouter_client
 
-    def _validate_upload(self, raw_bytes: bytes, filename: str) -> tuple[str, str]:
-        safe_name = sanitize_filename(filename)
-        ext = Path(safe_name).suffix.lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            raise IngestionError(
-                f"Extensión no permitida '{ext}'. Permitidas: {sorted(ALLOWED_EXTENSIONS)}"
-            )
+    def _validate_upload(
+        self, raw_bytes: bytes, filename: str, require_pdf: bool = False
+    ) -> tuple[str, str]:
         max_bytes = self.settings.max_upload_size_mb * 1024 * 1024
-        if len(raw_bytes) == 0:
-            raise IngestionError(f"El archivo '{safe_name}' está vacío.")
-        if len(raw_bytes) > max_bytes:
-            raise IngestionError(
-                f"El archivo '{safe_name}' supera el límite de {self.settings.max_upload_size_mb} MB."
+        try:
+            return validate_uploaded_file(
+                raw_bytes,
+                filename,
+                max_bytes=max_bytes,
+                require_pdf=require_pdf,
             )
-        return safe_name, ext
+        except UploadSecurityError as exc:
+            raise IngestionError(str(exc)) from exc
 
     async def ingest_project_pdf(
         self,

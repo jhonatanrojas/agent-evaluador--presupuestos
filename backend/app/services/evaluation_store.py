@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from app.db.database import PlatformDatabase, _clean_field
 from app.models.audit import ProposalEvaluation
 from app.models.proposal import IngestedProposal, ProjectRequirement
+from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.security.vault import VaultService, sanitize_filename
 from app.services.deterministic_auditor import DeterministicAuditor
 from app.services.exporter import export_report_markdown, export_report_pdf
@@ -245,16 +246,26 @@ class EvaluationManager:
         if project is None:
             raise KeyError(f"Proyecto no encontrado: {project_id}")
 
+        max_bytes = self.ingestor.settings.max_upload_size_mb * 1024 * 1024
         added: list[UploadedProposalRef] = []
         for raw_name, data in files:
-            safe_name = sanitize_filename(raw_name)
-            ext = Path(safe_name).suffix.lower()
-            if ext not in ALLOWED_EXTENSIONS:
-                raise IngestionError(
-                    f"Extensión no permitida en '{safe_name}'. Permitidas: {sorted(ALLOWED_EXTENSIONS)}"
+            try:
+                safe_name, _ = validate_uploaded_file(
+                    data,
+                    raw_name,
+                    max_bytes=max_bytes,
                 )
-            if len(data) == 0:
-                raise IngestionError(f"El archivo '{safe_name}' está vacío.")
+            except UploadSecurityError as exc:
+                self.db.append_audit_log(
+                    username=actor_username,
+                    role=actor_role,
+                    action="security.upload_blocked",
+                    resource_type="proposal",
+                    resource_id=sanitize_filename(raw_name),
+                    details={"reason": str(exc), "project_id": project_id},
+                )
+                raise IngestionError(str(exc)) from exc
+
             blob = self.vault.store_encrypted_file(
                 data=data,
                 category="uploads",

@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ConfigDict
 
+from app.config import get_settings
 from app.models.proposal import StrictModel
 from app.security.auth_rbac import (
     AUTH_COOKIE_NAME,
@@ -18,6 +19,7 @@ from app.security.auth_rbac import (
     create_access_token,
     resolve_request_user,
 )
+from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
 from app.services.evaluation_store import EvaluationManager
 from app.services.financial import fetch_live_bcv_rate
 from app.services.exporter import (
@@ -76,6 +78,43 @@ class RagChatRequest(StrictModel):
 
 def _manager(request: Request) -> EvaluationManager:
     return request.app.state.evaluation_manager
+
+
+def _validate_upload_or_400(
+    mgr: EvaluationManager,
+    user: Any,
+    raw_bytes: bytes,
+    filename: str,
+    content_type: str | None,
+    resource_type: str,
+    *,
+    require_pdf: bool = False,
+    project_id: str | None = None,
+) -> str:
+    """Valida firma mágica, tipo MIME y ausencia de código ejecutable antes de almacenar en bóveda."""
+    max_bytes = get_settings().max_upload_size_mb * 1024 * 1024
+    try:
+        safe_name, _ = validate_uploaded_file(
+            raw_bytes,
+            filename,
+            content_type=content_type,
+            max_bytes=max_bytes,
+            require_pdf=require_pdf,
+        )
+        return safe_name
+    except UploadSecurityError as exc:
+        details: dict[str, Any] = {"reason": str(exc)}
+        if project_id:
+            details["project_id"] = project_id
+        mgr.db.append_audit_log(
+            username=user.username,
+            role=user.role,
+            action="security.upload_blocked",
+            resource_type=resource_type,
+            resource_id=filename,
+            details=details,
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _parse_optional_decimal(raw: str | None) -> Decimal | None:
@@ -182,6 +221,17 @@ async def create_project(
     mgr = _manager(request)
     pdf_bytes = await project_file.read() if project_file is not None else None
     pdf_name = project_file.filename if project_file is not None else "proyecto.pdf"
+
+    if pdf_bytes is not None:
+        pdf_name = _validate_upload_or_400(
+            mgr,
+            user,
+            pdf_bytes,
+            pdf_name or "proyecto.pdf",
+            project_file.content_type if project_file else None,
+            "project",
+            require_pdf=True,
+        )
 
     try:
         record = await mgr.create_project(
@@ -334,9 +384,20 @@ async def upload_proposals(
     if project_id not in mgr.projects:
         raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
 
-    loaded: list[tuple[str, bytes]] = [
-        (f.filename or "propuesta.bin", await f.read()) for f in files
-    ]
+    loaded: list[tuple[str, bytes]] = []
+    for f in files:
+        raw_data = await f.read()
+        fname = f.filename or "propuesta.bin"
+        safe_name = _validate_upload_or_400(
+            mgr,
+            user,
+            raw_data,
+            fname,
+            f.content_type,
+            "proposal",
+            project_id=project_id,
+        )
+        loaded.append((safe_name, raw_data))
 
     try:
         refs = mgr.add_proposal_files(
@@ -387,6 +448,17 @@ async def run_evaluation(
             pdf_name = (
                 project_file.filename if project_file is not None else "proyecto.pdf"
             )
+            if pdf_bytes is not None:
+                pdf_name = _validate_upload_or_400(
+                    mgr,
+                    user,
+                    pdf_bytes,
+                    pdf_name or "proyecto.pdf",
+                    project_file.content_type if project_file else None,
+                    "project",
+                    require_pdf=True,
+                )
+
             project = await mgr.create_project(
                 name=project_name,
                 location=location,
@@ -400,7 +472,20 @@ async def run_evaluation(
             target_project_id = project.project_id
 
         if proposals:
-            loaded = [(f.filename or "propuesta.bin", await f.read()) for f in proposals]
+            loaded: list[tuple[str, bytes]] = []
+            for f in proposals:
+                raw_data = await f.read()
+                fname = f.filename or "propuesta.bin"
+                safe_name = _validate_upload_or_400(
+                    mgr,
+                    user,
+                    raw_data,
+                    fname,
+                    f.content_type,
+                    "proposal",
+                    project_id=target_project_id,
+                )
+                loaded.append((safe_name, raw_data))
             mgr.add_proposal_files(
                 target_project_id,
                 loaded,
