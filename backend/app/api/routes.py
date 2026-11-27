@@ -875,7 +875,8 @@ async def get_practice_batch_manifest(request: Request) -> dict[str, Any]:
     from app.services.ingestor import ALLOWED_EXTENSIONS
 
     root_dir = Path(__file__).resolve().parents[3]
-    tdr_path = root_dir / "proyecto.pdf"
+    tdr_candidates = (root_dir / "proyecto.pdf", root_dir / "doc_hack" / "proyecto.pdf")
+    tdr_path = next((p for p in tdr_candidates if p.is_file()), tdr_candidates[0])
     propuestas_dir = root_dir / "propuestas"
 
     proposals_list: list[dict[str, Any]] = []
@@ -926,7 +927,8 @@ async def download_practice_file(
     if kind == "tdr":
         if safe_name != "proyecto.pdf":
             raise HTTPException(status_code=404, detail="TdR de práctica no encontrado.")
-        target = root_dir / "proyecto.pdf"
+        tdr_candidates = (root_dir / "proyecto.pdf", root_dir / "doc_hack" / "proyecto.pdf")
+        target = next((p for p in tdr_candidates if p.is_file()), tdr_candidates[0])
     else:
         ext = Path(safe_name).suffix.lower()
         if ext not in ALLOWED_EXTENSIONS:

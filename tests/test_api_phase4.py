@@ -71,6 +71,11 @@ def test_practice_batch_manifest_and_traversal_guard(tmp_path: Path) -> None:
     body = manifest.json()
     assert "available" in body
     assert isinstance(body["proposals"], list)
+    assert body["tdr"]["filename"] == "proyecto.pdf"
+
+    tdr_res = client.get("/api/v1/demo/practice-file/tdr/proyecto.pdf", headers=headers)
+    assert tdr_res.status_code == 200
+    assert tdr_res.content.startswith(b"%PDF-")
 
     bad = client.get("/api/v1/demo/practice-file/proposal/../../.env", headers=headers)
     assert bad.status_code in (400, 404)
