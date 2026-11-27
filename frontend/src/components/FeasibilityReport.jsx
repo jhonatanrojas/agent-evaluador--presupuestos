@@ -23,6 +23,7 @@ import {
   BarChart3,
   Scale,
   RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import {
   downloadReportFile,
@@ -46,6 +47,7 @@ import {
   formatUsd,
   formatVes,
   getExt,
+  safeNumber,
 } from '../utils/format';
 import { ProposalEvidenceDrawer } from './ProposalEvidenceDrawer';
 import { ProposalEvidenceContent } from './ProposalEvidenceContent';
@@ -64,7 +66,7 @@ const REPORT_TABS = [
 ];
 
 function ScoreBar({ label, value }) {
-  const pct = Math.min(100, Math.max(0, Number(value || 0)));
+  const pct = Math.min(100, Math.max(0, safeNumber(value, 0)));
   return (
     <div className="space-y-1.5">
       <div className="flex justify-between text-xs">
@@ -83,6 +85,31 @@ function ScoreBar({ label, value }) {
   );
 }
 
+function MoneyStack({ usd, ves, mode = 'usd', sign = '', className = '' }) {
+  if (mode === 'ves') {
+    return (
+      <span className={`font-mono tabular-nums whitespace-nowrap ${className}`}>
+        {sign}{formatVes(ves)}
+      </span>
+    );
+  }
+  if (mode === 'dual') {
+    return (
+      <div className={`inline-flex flex-col items-end leading-tight font-mono tabular-nums ${className}`}>
+        <span className="whitespace-nowrap">{sign}{formatUsd(usd)}</span>
+        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          {sign}{formatVes(ves)}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <span className={`font-mono tabular-nums whitespace-nowrap ${className}`}>
+      {sign}{formatUsd(usd)}
+    </span>
+  );
+}
+
 export function FeasibilityReport({
   report,
   currentUser,
@@ -96,6 +123,7 @@ export function FeasibilityReport({
   const [forensicFilter, setForensicFilter] = useState('all');
   const [compareCount, setCompareCount] = useState(3);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportingId, setExportingId] = useState('');
   const [exportingLabel, setExportingLabel] = useState('');
   const [drawerProposal, setDrawerProposal] = useState(null);
   const [focusedForensicId, setFocusedForensicId] = useState('');
@@ -108,9 +136,12 @@ export function FeasibilityReport({
 
   useEffect(() => {
     setLocalProjectStatus(null);
+    setDrawerProposal(null);
+    setConfirmModal({ open: false, targetStatus: '' });
+    setExportOpen(false);
     const first = report?.comparative_table?.[0]?.proposal_id || '';
     setFocusedForensicId(first);
-  }, [report?.evaluation_id]);
+  }, [report?.evaluation_id, currentUser?.role, currentUser?.username]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -191,7 +222,7 @@ export function FeasibilityReport({
 
   const { evaluation_id, project, summary, recommended } = report;
   const currentStatus = localProjectStatus || project.status;
-  const bcvRate = Number(report.bcv_rate_usd_ves || 50);
+  const bcvRate = Math.max(0.01, safeNumber(report.bcv_rate_usd_ves, 50));
   const role = currentUser?.role;
 
   const filteredRows = comparativeTable.filter((row) => {
@@ -261,6 +292,8 @@ export function FeasibilityReport({
       allowed,
       reason: allowed
         ? ''
+        : role === 'auditor'
+        ? 'Rol Auditor (solo lectura): requiere Evaluador o Comité.'
         : 'Permiso requerido: Evaluador Técnico-Financiero o Comité de Adjudicación.',
       isLocked: !allowed,
     };
@@ -271,6 +304,8 @@ export function FeasibilityReport({
       allowed,
       reason: allowed
         ? ''
+        : role === 'auditor'
+        ? 'Rol Auditor (solo lectura): solo el Comité de Adjudicación puede aprobar.'
         : 'Permiso exclusivo del Comité de Adjudicación.',
       isLocked: !allowed,
     };
@@ -281,6 +316,8 @@ export function FeasibilityReport({
       allowed,
       reason: allowed
         ? ''
+        : role === 'auditor'
+        ? 'Rol Auditor (solo lectura): solo el Comité de Adjudicación puede cerrar.'
         : 'Permiso exclusivo del Comité de Adjudicación.',
       isLocked: !allowed,
     };
@@ -288,6 +325,7 @@ export function FeasibilityReport({
 
   const handleExport = async (item) => {
     setExportOpen(false);
+    setExportingId(item.id);
     setExportingLabel(item.label);
     try {
       const fname = await downloadReportFile(item.url, item.fallback);
@@ -295,6 +333,7 @@ export function FeasibilityReport({
     } catch (err) {
       onToast?.(err.message || 'Error al exportar documento.', 'error');
     } finally {
+      setExportingId('');
       setExportingLabel('');
     }
   };
@@ -393,10 +432,14 @@ export function FeasibilityReport({
               onClick={() => handleExport(exportItems.find((i) => i.id === 'salida'))}
               disabled={Boolean(exportingLabel)}
               title="Descargar salida.json oficial"
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-emerald-500/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-sm font-semibold shadow-sm transition"
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-emerald-500/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-sm font-semibold shadow-sm transition disabled:opacity-60"
             >
-              <FileJson className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
-              <span>salida.json</span>
+              {exportingId === 'salida' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-300" />
+              ) : (
+                <FileJson className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+              )}
+              <span>{exportingId === 'salida' ? 'Descargando...' : 'salida.json'}</span>
             </button>
 
             {/* 1. Menú Desplegable Unificado Exportar */}
@@ -407,10 +450,14 @@ export function FeasibilityReport({
                 aria-expanded={exportOpen}
                 aria-haspopup="menu"
                 disabled={Boolean(exportingLabel)}
-                className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold shadow-sm transition"
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold shadow-sm transition disabled:opacity-60"
               >
-                <Download className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={1.75} />
-                <span>{exportingLabel ? 'Exportando...' : 'Exportar'}</span>
+                {exportingId && exportingId !== 'salida' ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
+                ) : (
+                  <Download className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={1.75} />
+                )}
+                <span>{exportingId && exportingId !== 'salida' ? 'Exportando...' : 'Exportar'}</span>
                 <ChevronDown className="w-4 h-4 text-slate-500" />
               </button>
 
@@ -458,10 +505,15 @@ export function FeasibilityReport({
               <span>{statusLoading ? 'Procesando...' : primaryCta.label}</span>
               {primaryCta.allowed && <ArrowRight className="w-4 h-4" strokeWidth={1.75} />}
             </button>
+            {role === 'auditor' && primaryCta.isLocked && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Solo lectura · Comité
+              </span>
+            )}
           </div>
         </div>
 
-        {/* 4 Sub-Pestañas Limpias */}
+        {/* 4 Sub-Pestañas Limpias (1 sola fila a 1366px) */}
         <div
           role="tablist"
           aria-label="Secciones del expediente evaluado"
@@ -477,13 +529,13 @@ export function FeasibilityReport({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChangeSubTab?.(t.id)}
-                className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs sm:text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                   active
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
-                <Icon className="w-4 h-4" strokeWidth={1.75} />
+                <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>{t.label}</span>
               </button>
             );
@@ -521,12 +573,12 @@ export function FeasibilityReport({
               </div>
               {recommended ? (
                 <>
-                  <div className="text-xl sm:text-2xl font-extrabold text-emerald-800 dark:text-emerald-300 mt-2 font-mono tabular-nums">
+                  <div className="text-lg xl:text-xl font-extrabold text-emerald-800 dark:text-emerald-300 mt-2 font-mono tabular-nums whitespace-nowrap">
                     {currencyMode === 'ves'
                       ? formatVes(recommended.tco_ves)
                       : formatUsd(recommended.tco_usd)}
                   </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1.5">
+                  <div className="text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums mt-1.5 whitespace-nowrap">
                     {currencyMode === 'ves'
                       ? formatUsd(recommended.tco_usd)
                       : formatVes(recommended.tco_ves)}
@@ -555,7 +607,7 @@ export function FeasibilityReport({
                   {arithCount} aritmética
                 </span>
                 <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
-                  {hwPowerCount} HW/energía
+                  {hwPowerCount} técnica/capacidad
                 </span>
               </div>
             </div>
@@ -619,40 +671,68 @@ export function FeasibilityReport({
                     </button>
                   )}
 
-                  <VerdictVoiceBar report={report} onToast={onToast} />
+                  <VerdictVoiceBar
+                    report={report}
+                    onToast={onToast}
+                    userKey={currentUser?.username}
+                  />
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-[270px] text-right space-y-2.5">
-                  <div className="flex justify-between items-center text-xs text-slate-600 dark:text-slate-400">
-                    <span>Monto Declarado</span>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                      {formatUsd(recommended.declared_total_usd)}
-                    </span>
-                  </div>
-                  <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800">
-                    <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                      Costo Total Real Ajustado (TCO)
+                {(() => {
+                  const recAcct = computeAccountingBreakdown(recommendedRow || recommended);
+                  return (
+                    <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-[270px] text-right space-y-2.5">
+                      <div className="flex justify-between items-center gap-3 text-xs text-slate-600 dark:text-slate-400">
+                        <span>Monto Declarado</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {currencyMode === 'ves'
+                            ? formatVes(recAcct.declared * bcvRate)
+                            : formatUsd(recAcct.declared)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center gap-3 text-xs text-slate-600 dark:text-slate-400">
+                        <span>+ Ajustes Ocultos</span>
+                        <span
+                          className={`font-mono tabular-nums font-semibold whitespace-nowrap ${
+                            recAcct.netDelta > 0
+                              ? 'text-amber-800 dark:text-amber-300'
+                              : recAcct.netDelta < 0
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : 'text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {recAcct.netDelta > 0 ? '+' : ''}
+                          {currencyMode === 'ves'
+                            ? formatVes(recAcct.netDelta * bcvRate)
+                            : formatUsd(recAcct.netDelta)}
+                        </span>
+                      </div>
+                      <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800">
+                        <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                          Costo Total Real Ajustado (TCO)
+                        </div>
+                        <div className="text-2xl font-extrabold text-emerald-800 dark:text-emerald-300 font-mono tabular-nums mt-0.5 whitespace-nowrap">
+                          {currencyMode === 'ves'
+                            ? formatVes(recommended.tco_ves)
+                            : formatUsd(recommended.tco_usd)}
+                        </div>
+                        <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 mt-0.5 whitespace-nowrap">
+                          {currencyMode === 'ves'
+                            ? formatUsd(recommended.tco_usd)
+                            : formatVes(recommended.tco_ves)}
+                        </div>
+                      </div>
+                      <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">
+                          Puntaje Técnico Global
+                        </span>
+                        <span className="font-extrabold text-slate-900 dark:text-white font-mono tabular-nums whitespace-nowrap">
+                          {safeNumber(recommended.overall_score, 0).toFixed(1)} / 100
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-3xl font-extrabold text-emerald-800 dark:text-emerald-300 font-mono tabular-nums mt-0.5">
-                      {currencyMode === 'ves'
-                        ? formatVes(recommended.tco_ves)
-                        : formatUsd(recommended.tco_usd)}
-                    </div>
-                    <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 mt-0.5">
-                      {currencyMode === 'ves'
-                        ? formatUsd(recommended.tco_usd)
-                        : formatVes(recommended.tco_ves)}
-                    </div>
-                  </div>
-                  <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">
-                      Puntaje Técnico Global
-                    </span>
-                    <span className="font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
-                      {Number(recommended.overall_score || 0).toFixed(1)} / 100
-                    </span>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6 pt-5 border-t border-slate-200 dark:border-slate-800">
@@ -661,7 +741,11 @@ export function FeasibilityReport({
                   value={recommended.technical_score?.performance_score}
                 />
                 <ScoreBar
-                  label="Protección y Periféricos"
+                  label={
+                    recommendedRow?.hardware?.detected_cpu || recommendedRow?.hardware?.detected_gpu
+                      ? 'Protección y Periféricos'
+                      : 'Respaldo y Cumplimiento'
+                  }
                   value={recommended.technical_score?.protection_peripherals_score}
                 />
                 <ScoreBar
@@ -745,22 +829,31 @@ export function FeasibilityReport({
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs sm:text-sm">
                     <tr>
                       <td className="py-3 px-4 font-semibold text-slate-700 dark:text-slate-300">
-                        CPU / RAM
+                        {topCompareRows.some((r) => r.hardware?.detected_cpu)
+                          ? 'CPU / RAM'
+                          : 'Especificación Principal'}
                       </td>
                       {topCompareRows.map((row) => (
                         <td key={row.proposal_id} className="py-3 px-4 text-slate-800 dark:text-slate-200">
                           <div className="font-medium">
-                            {cleanText(row.hardware?.detected_cpu, 'No detallado')}
+                            {row.hardware?.detected_cpu
+                              ? cleanText(row.hardware.detected_cpu, 'No detallado')
+                              : cleanText(
+                                  row.line_items?.[0]?.specification || row.line_items?.[0]?.item_name,
+                                  'Especificación técnica validada'
+                                )}
                           </div>
-                          <div className="text-xs text-slate-600 dark:text-slate-400">
-                            {cleanText(row.hardware?.detected_ram, 'RAM no detallada')}
-                          </div>
+                          {row.hardware?.detected_ram && (
+                            <div className="text-xs text-slate-600 dark:text-slate-400">
+                              {cleanText(row.hardware.detected_ram)}
+                            </div>
+                          )}
                         </td>
                       ))}
                     </tr>
                     <tr>
                       <td className="py-3 px-4 font-semibold text-slate-700 dark:text-slate-300">
-                        Compatibilidad
+                        Compatibilidad Técnica
                       </td>
                       {topCompareRows.map((row) => (
                         <td key={row.proposal_id} className="py-3 px-4">
@@ -774,24 +867,38 @@ export function FeasibilityReport({
                             {row.hardware?.passed ? 'Verificada' : 'Incompatible'}
                           </span>
                           <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                            {cleanText(row.hardware?.detected_motherboard, 'Placa validada')}
+                            {row.hardware?.detected_motherboard
+                              ? cleanText(row.hardware.detected_motherboard)
+                              : row.hardware?.passed
+                              ? 'Normativa y acoples conformes'
+                              : 'Observación técnica'}
                           </div>
                         </td>
                       ))}
                     </tr>
                     <tr>
                       <td className="py-3 px-4 font-semibold text-slate-700 dark:text-slate-300">
-                        Protección Eléctrica
+                        Capacidad / Protección
                       </td>
                       {topCompareRows.map((row) => (
                         <td key={row.proposal_id} className="py-3 px-4 text-slate-800 dark:text-slate-200">
                           <div className="font-medium">
-                            {PROTECTION_META[row.protection_type] || PROTECTION_META.unknown}
+                            {row.protection_type && row.protection_type !== 'unknown'
+                              ? PROTECTION_META[row.protection_type]
+                              : row.power?.passed
+                              ? 'Capacidad operativa verificada'
+                              : 'Capacidad insuficiente'}
                           </div>
-                          <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                            {row.power?.detected_psu_watts ? `${row.power.detected_psu_watts}W PSU` : 'PSU N/D'}
-                            {row.power?.detected_ups_va ? ` · ${row.power.detected_ups_va} VA` : ''}
-                          </div>
+                          {(safeNumber(row.power?.detected_psu_watts, 0) > 0 || safeNumber(row.power?.detected_ups_va, 0) > 0) && (
+                            <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                              {safeNumber(row.power?.detected_psu_watts, 0) > 0
+                                ? `${safeNumber(row.power.detected_psu_watts, 0)}W Fuente`
+                                : ''}
+                              {safeNumber(row.power?.detected_ups_va, 0) > 0
+                                ? `${safeNumber(row.power?.detected_psu_watts, 0) > 0 ? ' · ' : ''}${safeNumber(row.power.detected_ups_va, 0)} VA`
+                                : ''}
+                            </div>
+                          )}
                         </td>
                       ))}
                     </tr>

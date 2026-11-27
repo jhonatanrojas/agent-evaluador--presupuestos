@@ -59,12 +59,278 @@ _WORD_NUMBERS_ES = {
     "quince": 15,
     "dieciseis": 16,
     "dieciséis": 16,
+    "dieciocho": 18,
     "veinte": 20,
+    "veinticuatro": 24,
     "veinticinco": 25,
     "treinta": 30,
     "cuarenta": 40,
     "cincuenta": 50,
 }
+
+_SECTOR_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "salud_hospitales",
+        (
+            "hospital",
+            "clínic",
+            "clinic",
+            "médic",
+            "medic",
+            "biomédic",
+            "biomedic",
+            "quirófano",
+            "quirofano",
+            "uci",
+            "multiparámetro",
+            "multiparametro",
+            "desfibrilador",
+            "autoclave",
+            "ecógrafo",
+            "ecografo",
+            "reactivo",
+            "medicamento",
+            "insumo médico",
+            "registro sanitario",
+            "mpps",
+        ),
+    ),
+    (
+        "energia_electrica",
+        (
+            "planta eléctrica",
+            "planta electrica",
+            "generador",
+            "grupo electrógeno",
+            "grupo electrogeno",
+            "transformador",
+            "subestación",
+            "subestacion",
+            "kva",
+            "transferencia automática",
+            "transferencia automatica",
+            "tablero eléctrico",
+            "tablero electrico",
+            "media tensión",
+            "panel solar",
+            "inversor solar",
+        ),
+    ),
+    (
+        "climatizacion_hvac",
+        (
+            "aire acondicionado",
+            "aires acondicionados",
+            "chiller",
+            "btu",
+            "climatización",
+            "climatizacion",
+            "hvac",
+            "refrigerante",
+            "manejadora de aire",
+        ),
+    ),
+    (
+        "obras_infraestructura",
+        (
+            "obra civil",
+            "construcción",
+            "construccion",
+            "concreto",
+            "cemento",
+            "cabilla",
+            "asfalto",
+            "impermeabilización",
+            "impermeabilizacion",
+            "covenin",
+            "vialidad",
+            "remodelación",
+            "remodelacion",
+        ),
+    ),
+    (
+        "transporte_flota",
+        (
+            "vehículo",
+            "vehiculo",
+            "ambulancia",
+            "autobús",
+            "autobus",
+            "camión",
+            "camion",
+            "motocicleta",
+            "flota vehicular",
+            "repuesto automotriz",
+        ),
+    ),
+    (
+        "agroindustria",
+        (
+            "tractor",
+            "cosechadora",
+            "fertilizante",
+            "semilla",
+            "riego agrícola",
+            "silo",
+            "agroindustrial",
+            "pecuario",
+        ),
+    ),
+    (
+        "servicios_generales",
+        (
+            "limpieza integral",
+            "vigilancia",
+            "catering",
+            "alimentación",
+            "fumigación",
+            "mobiliario escolar",
+            "mobiliario de oficina",
+            "papelería",
+        ),
+    ),
+    (
+        "ti_computacion",
+        (
+            "computadora",
+            "workstation",
+            "estación de trabajo",
+            "estaciones para estudiante",
+            "estación docente",
+            "laboratorio de computación",
+            "ryzen",
+            "core i",
+            "rtx ",
+            "laptop",
+            "servidor",
+            "switch de red",
+            "cámara cctv",
+            "camara cctv",
+            "software libre",
+        ),
+    ),
+)
+
+
+def extract_project_profile(
+    sanitized_text: str,
+    title: str = "",
+    location: str = "",
+) -> dict[str, Any]:
+    """Extrae perfil multisectorial dinámico del documento base (TdR / proyecto.pdf)."""
+    combined = f"{title}\n{sanitized_text}".strip()
+    low = combined.lower()
+
+    best_rubro = "general"
+    best_score = 0
+    for rubro, keywords in _SECTOR_KEYWORDS:
+        score = sum(low.count(kw) for kw in keywords)
+        # Prioridad a sectores específicos si empatan con palabras genéricas
+        if score > best_score:
+            best_score = score
+            best_rubro = rubro
+
+    # Si no hubo coincidencias claras pero menciona laboratorio + computadoras/redes -> ti_computacion
+    if best_rubro == "general" and (
+        "computador" in low or "estudiant" in low or "servidor" in low or "cctv" in low
+    ):
+        best_rubro = "ti_computacion"
+
+    items_requeridos: list[dict[str, Any]] = []
+    seen_items: set[str] = set()
+    lines = [ln.strip() for ln in sanitized_text.splitlines() if ln.strip()]
+
+    for ln in lines:
+        clean_ln = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", ln).strip()
+        if len(clean_ln) < 6:
+            continue
+        m = re.match(
+            r"^(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+)|([a-záéíóú]+))\s+"
+            r"(?:(unidades?|equipos?|sacos?|piezas?|juegos?|kits?|lotes?|metros?|m2|litros?)\s+(?:de\s+)?)?"
+            r"([^.;\n]{4,90})",
+            clean_ln,
+            re.I,
+        )
+        if m:
+            qty: int | None = None
+            if m.group(2):
+                qty = int(m.group(2))
+            elif m.group(3):
+                qty = int(m.group(3))
+            else:
+                w = (m.group(1) or m.group(4) or "").lower()
+                qty = _WORD_NUMBERS_ES.get(w)
+            unit = (m.group(5) or "unidad").lower()
+            desc = m.group(6).strip()
+            # Evitar capturar líneas administrativas como "30 días de validez" o "60 Hz"
+            if qty and not re.match(r"^(?:d[ií]as?|meses?|a[ñn]os?|horas?|hz|v\b|kva|btu|w\b)", desc, re.I):
+                key = desc.lower()[:40]
+                if key not in seen_items:
+                    seen_items.add(key)
+                    tokens = [
+                        tok
+                        for tok in re.findall(r"[a-záéíóúñ0-9]{4,}", desc.lower())
+                        if tok not in {"para", "con", "sin", "sobre", "sitio", "nueva", "nuevo", "mínimo", "minimo"}
+                    ]
+                    items_requeridos.append(
+                        {
+                            "item": desc[:100],
+                            "quantity": qty,
+                            "unit": unit,
+                            "min_spec": clean_ln[:180],
+                            "keywords": tokens[:5],
+                        }
+                    )
+
+    condiciones_operativas: list[str] = []
+    for cond_pat, cond_label in (
+        (r"\b60\s*hz\b", "Frecuencia eléctrica 60 Hz"),
+        (r"\b(?:220\s*v|440\s*v|110\s*v)\b", "Tensión eléctrica especificada"),
+        (r"\btrif[aá]sic[oa]\b", "Alimentación trifásica"),
+        (r"\bmonof[aá]sic[oa]\b", "Alimentación monofásica"),
+        (r"transferencia\s+autom[aá]tica|\bats\b", "Tablero de transferencia automática (ATS)"),
+        (r"registro\s+sanitario|\bmpps\b|\bfda\b", "Registro sanitario / certificación médica"),
+        (r"\bcovenin\b|\bsencamer\b|\biso\s*\d+", "Cumplimiento normativo COVENIN / ISO / SENCAMER"),
+        (r"instalaci[oó]n|puesta\s+en\s+marcha|montaje", "Requiere instalación y puesta en marcha en sitio"),
+        (r"autonom[ií]a", "Requisito de autonomía operativa"),
+    ):
+        m_cond = re.search(cond_pat, low)
+        if m_cond:
+            condiciones_operativas.append(f"{cond_label} ({m_cond.group(0)})")
+    if location:
+        condiciones_operativas.append(f"Ubicación de ejecución: {location}")
+
+    criterios_calidad: list[str] = []
+    for ln in lines:
+        ln_low = ln.lower()
+        if any(
+            k in ln_low
+            for k in (
+                "garant",
+                "nuevo",
+                "original",
+                "certific",
+                "calidad",
+                "norma",
+                "covenin",
+                "vencimiento",
+                "soporte",
+                "refrigerante",
+            )
+        ):
+            cleaned = re.sub(r"^[-*•\s]+", "", ln).strip()[:160]
+            if cleaned and cleaned not in criterios_calidad:
+                criterios_calidad.append(cleaned)
+            if len(criterios_calidad) >= 6:
+                break
+
+    return {
+        "rubro_detectado": best_rubro,
+        "ubicacion_ejecucion": location,
+        "items_requeridos": items_requeridos[:12],
+        "condiciones_operativas": condiciones_operativas[:10],
+        "criterios_calidad": criterios_calidad,
+    }
 
 
 _IGNORED_SYSTEM_FILENAMES = {"thumbs.db", "desktop.ini"}
@@ -508,6 +774,9 @@ class MultimodalIngestor:
         student_count: int | None = None
         teacher_count: int | None = None
         norm_text = sanitized_text.lower()
+        profile = extract_project_profile(
+            sanitized_text, title=title, location=location
+        )
 
         def _extract_qty(pattern: str) -> int | None:
             m = re.search(pattern, norm_text)
@@ -521,22 +790,27 @@ class MultimodalIngestor:
                 return _WORD_NUMBERS_ES[m.group(1).lower()]
             return None
 
-        student_count = _extract_qty(
-            r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
-            r"(?:computadoras?|equipos?|pcs?|estaciones?|laptops?)"
-            r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:los\s+)?estudiant"
-        )
-        teacher_count = _extract_qty(
-            r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
-            r"(?:computadoras?|equipos?|pcs?|estaci[oó]n(?:es)?|laptops?)"
-            r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:el\s+|los\s+)?(?:docent|profesor|instructor)"
-        )
+        if profile["rubro_detectado"] == "ti_computacion":
+            student_count = _extract_qty(
+                r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
+                r"(?:computadoras?|equipos?|pcs?|estaciones?|laptops?)"
+                r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:los\s+)?estudiant"
+            )
+            teacher_count = _extract_qty(
+                r"(?:([a-záéíóú]+)\s*\(\s*(\d+)\s*\)|(\d+))\s+"
+                r"(?:computadoras?|equipos?|pcs?|estaci[oó]n(?:es)?|laptops?)"
+                r"(?:\s+completas?)?(?:\s+(?:para|de))?\s*(?:el\s+|los\s+)?(?:docent|profesor|instructor)"
+            )
 
         return ProjectRequirement(
             title=title,
             institution=institution,
             location=location,
             visible_text=sanitized_text,
+            rubro_detectado=profile["rubro_detectado"],
+            items_requeridos=profile["items_requeridos"],
+            condiciones_operativas=profile["condiciones_operativas"],
+            criterios_calidad=profile["criterios_calidad"],
             student_stations_required=student_count,
             teacher_stations_required=teacher_count,
             vault_blob_path=stored.relative_path,

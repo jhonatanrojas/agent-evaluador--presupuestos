@@ -158,15 +158,15 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "verify_hardware_and_power",
             "description": (
-                "Valida determinísticamente compatibilidad física CPU/Socket/RAM/VRAM "
-                "y suficiencia eléctrica de fuentes PSU y respaldo UPS."
+                "Valida determinísticamente compatibilidad técnica/normativa y capacidad operativa o energética "
+                "según el rubro del proyecto (TI, salud, energía eléctrica, HVAC, obras o servicios)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "focus": {
                         "type": "string",
-                        "description": "Aspecto técnico a inspeccionar.",
+                        "description": "Aspecto técnico o normativo a inspeccionar.",
                     }
                 },
                 "required": [],
@@ -252,18 +252,19 @@ class ProposalAgentState:
 
 
 _TOOL_AGENT_SYSTEM_PROMPT = (
-    "Eres un agente auditor técnico-financiero autónomo de SIAE. "
-    "Dispones de herramientas deterministas exactas (Python Decimal, reglas físicas de hardware/energía, "
+    "Eres un agente auditor técnico-financiero multisectorial autónomo de SIAE para compras públicas del Estado "
+    "(TI, Salud/Hospitales, Energía Eléctrica, Climatización HVAC, Obras e Infraestructura, Transporte, Agroindustria y Servicios). "
+    "Dispones de herramientas deterministas exactas (Python Decimal, reglas técnicas/normativas y de capacidad operativa/energética, "
     "referencias de mercado y normalizador financiero TCO BCV). "
     "Si necesitas inspeccionar compatibilidad técnica, precios de mercado o recargos ocultos TCO BCV, "
     "invoca las herramientas disponibles mediante tool_calls.\n"
     "REGLAS ESTRICTAS ANTI-FALSOS-POSITIVOS:\n"
     "- NO reportes en 'issues' notas comerciales estándar de pago en bolívares a tasa BCV (ej. '+4% gestión cambiaria'), "
-    "esquemas de anticipo/entrega (50/50, 40/60) ni periféricos o software libre cotizados en $0 por estar embebidos en la estación.\n"
-    "- NO reportes sobreprecio si search_web_market_prices devuelve flagged_overprice=false (la brecha menor a +65% en estación completa con monitor/UPS es válida).\n"
-    "- NO marques como obsoleto hardware vigente (Intel Core 12ª–14ª gen, AMD Ryzen 5000–9000, NVIDIA RTX 3000/4000/5000, Radeon RX 7000).\n"
-    "- Reporta en 'issues' ÚNICAMENTE defectos reales comprobables con cita textual: incompatibilidad física/eléctrica, "
-    "equipos realmente obsoletos o usados (Xeon E3/E5, X99, DDR3, refurbished), software trial que pasa a cobrarse, "
+    "esquemas de anticipo/entrega (50/50, 40/60) ni ítems o software libre cotizados en $0 por estar embebidos en el suministro.\n"
+    "- NO apliques requisitos de computadoras/GPU dedicada cuando el proyecto sea de otro rubro (salud, energía, climatización, obras, servicios).\n"
+    "- NO reportes sobreprecio si search_web_market_prices devuelve flagged_overprice=false.\n"
+    "- Reporta en 'issues' ÚNICAMENTE defectos reales comprobables con cita textual: incompatibilidad física/eléctrica/normativa, "
+    "capacidad operativa insuficiente, equipos/insumos obsoletos, vencidos o usados/reacondicionados, software trial que pasa a cobrarse, "
     "garantía válida solo en el exterior o recargos de flete >= 35%.\n"
     "Cuando tengas evidencia suficiente, responde únicamente con un JSON válido con el formato:\n"
     '{"reasoning": "síntesis breve de recargos/compatibilidad", '
@@ -397,7 +398,9 @@ class ProposalAgentOrchestrator:
             )
         elif tool_name == "verify_hardware_and_power":
             if force or state.hardware is None:
-                state.hardware = self.auditor.check_hardware_compatibility(prop)
+                state.hardware = self.auditor.check_hardware_compatibility(
+                    prop, project=state.project
+                )
             if force or state.power is None:
                 state.power = self.auditor.check_power_capacity(
                     prop, project=state.project
@@ -411,9 +414,9 @@ class ProposalAgentOrchestrator:
                 "protection_type": pwr.protection_type,
             }
             summary_msg = (
-                f"HW/Energía OK ({pwr.protection_type})"
+                f"Compatibilidad/Capacidad OK ({pwr.protection_type})"
                 if (hw.passed and pwr.passed)
-                else f"Incidencias HW={len(hw.issues)} PSU/UPS={len(pwr.issues)}"
+                else f"Incidencias Compatibilidad={len(hw.issues)} Capacidad={len(pwr.issues)}"
             )
         elif tool_name == "search_web_market_prices":
             if force or state.market_refs is None:

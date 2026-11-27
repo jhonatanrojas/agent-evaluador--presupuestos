@@ -74,7 +74,7 @@ export default function App() {
   const [currencyMode, setCurrencyMode] = useState('dual');
 
   // Datos del Wizard
-  const [projectName, setProjectName] = useState('Dotación de Laboratorio de Computación');
+  const [projectName, setProjectName] = useState('Adquisición de Bienes y Servicios Institucionales');
   const [location, setLocation] = useState('La Hoyada, Caracas');
   const [budget, setBudget] = useState('');
   const [bcvRate, setBcvRate] = useState('50.00');
@@ -153,8 +153,9 @@ export default function App() {
     setBcvLoading(true);
     try {
       const data = await fetchBcvRate();
-      if (data?.rate) {
-        setBcvRate(Number(data.rate).toFixed(2));
+      const parsed = Number(data?.rate);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        setBcvRate(parsed.toFixed(2));
         setBcvSource(data.source || 'bcv_live');
       }
     } catch {
@@ -268,6 +269,10 @@ export default function App() {
   };
 
   const handleQuickSwitchRole = async (roleItem) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setError('');
     try {
       const data = await loginUser(roleItem.user, roleItem.pass);
       setCurrentUser(data.user);
@@ -279,10 +284,16 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     unsubscribeRef.current?.();
     await logoutUser();
     setCurrentUser(null);
     setPresentationMode(false);
+    handleResetWizard();
+    setProjectsSummary([]);
+    setProvidersSummary([]);
     window.history.pushState({}, '', '/login');
   };
 
@@ -500,9 +511,17 @@ export default function App() {
   };
 
   // Navegación directa del Pitch 5:00 min
+  const pitchLogoutConfirmRef = useRef(0);
   const handlePitchJump = async (stepId) => {
     setActivePitchStep(stepId);
     if (stepId === 'login') {
+      const now = Date.now();
+      if (now - pitchLogoutConfirmRef.current > 4000) {
+        pitchLogoutConfirmRef.current = now;
+        pushToast('Haz clic nuevamente en "1. Login & RBAC" para cerrar sesión y volver al Login.', 'info');
+        return;
+      }
+      pitchLogoutConfirmRef.current = 0;
       await handleLogout();
       return;
     }

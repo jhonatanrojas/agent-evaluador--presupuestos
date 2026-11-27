@@ -19,7 +19,7 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { cleanText } from '../utils/format';
+import { cleanText, safeNumber } from '../utils/format';
 
 const STAGE_LABELS = {
   init: 'BÓVEDA',
@@ -30,7 +30,7 @@ const STAGE_LABELS = {
   tool_call: 'TOOL CALL',
   shield: 'ESCUDO IA',
   arithmetic: 'ARITMÉTICA',
-  hardware: 'HW & ELÉCTRICO',
+  hardware: 'AUDITORÍA TÉCNICA',
   market: 'MERCADO WEB',
   financial: 'TCO BCV',
   audit: 'AUDITORÍA',
@@ -60,7 +60,7 @@ const PIPELINE_STAGES = [
   },
   {
     id: 'hardware',
-    label: 'Compatibilidad HW & Eléctrica',
+    label: 'Compatibilidad & Capacidad',
     stages: ['hardware'],
     icon: Cpu,
   },
@@ -166,12 +166,12 @@ export function AgentTracePanel({
       !isRunning && report?.summary?.total ? report.summary.total : 0
     );
 
-    const pctVal = Math.min(100, Math.max(isRunning ? 5 : 0, Number(progress || 0)));
+    const hasError = events.some((e) => e.stage === 'error');
+    const pctVal = Math.min(100, Math.max(isRunning ? 5 : 0, safeNumber(progress, 0)));
     const completedFlag =
-      pctVal >= 100 ||
-      events.some((e) => e.stage === 'complete') ||
-      Boolean(report) ||
-      (!isRunning && events.length > 0);
+      !hasError &&
+      (Boolean(report) ||
+        (!isRunning && (pctVal >= 100 || events.some((e) => e.stage === 'complete'))));
 
     const lastStage = events.length > 0 ? events[events.length - 1].stage : null;
     const liveWebUsed = report?.enable_live_web ?? enableLiveWeb;
@@ -260,6 +260,7 @@ export function AgentTracePanel({
       alertEventsCount: warnOrAlerts,
       graphToolEventsCount: graphTools,
       filteredEvents: filtered,
+      hasError,
     };
   }, [events, totalProposals, enableLiveWeb, report, isRunning, progress, activeFilter]);
 
@@ -294,6 +295,8 @@ export function AgentTracePanel({
             className={`w-9 h-9 rounded-lg flex items-center justify-center border ${
               isRunning
                 ? 'bg-indigo-50 border-indigo-200 text-indigo-600 dark:bg-indigo-500/15 dark:border-indigo-500/30 dark:text-indigo-400'
+                : hasError
+                ? 'bg-rose-50 border-rose-200 text-rose-700 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300'
                 : 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300'
             }`}
           >
@@ -304,6 +307,8 @@ export function AgentTracePanel({
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {isRunning
                 ? 'Procesamiento concurrente en bóveda cifrada AES-256-GCM...'
+                : hasError
+                ? 'Se interrumpió el flujo de auditoría por un error en tiempo de ejecución.'
                 : 'Auditoría autónoma completada y sellada al 100%'}
             </p>
           </div>
@@ -338,7 +343,7 @@ export function AgentTracePanel({
       </div>
 
       {/* Pipeline visual de 6 etapas */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
         {PIPELINE_STAGES.map((stage) => {
           const Icon = stage.icon;
           const info = stageStatusMap[stage.id] || { state: 'pending', alertsCount: 0 };
@@ -389,9 +394,19 @@ export function AgentTracePanel({
       <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-colors">
         <div
           aria-live="polite"
-          className="flex items-center gap-2.5 min-w-0 flex-1"
+          className="flex items-center gap-2.5 min-w-[220px] flex-1"
         >
-          {!isComplete ? (
+          {hasError && !isRunning ? (
+            <>
+              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" strokeWidth={2} />
+              <span
+                className="text-xs sm:text-sm font-semibold text-rose-800 dark:text-rose-200 truncate"
+                title={cleanText(latestEvent?.message)}
+              >
+                {cleanText(latestEvent?.message, 'Error durante la auditoría agéntica.')}
+              </span>
+            </>
+          ) : !isComplete ? (
             <>
               <Loader2
                 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 animate-spin shrink-0"
@@ -533,13 +548,13 @@ export function AgentTracePanel({
                 No hay eventos registrados para este filtro.
               </p>
             ) : (
-              filteredEvents.map((ev) => {
+              filteredEvents.map((ev, idx) => {
                 const isAlert = ev.level === 'alert';
                 const isWarning = ev.level === 'warning';
                 const isSuccess = ev.level === 'success';
                 return (
                   <div
-                    key={ev.seq}
+                    key={ev.seq ?? `${ev.stage}-${ev.timestamp}-${idx}`}
                     className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border ${
                       isAlert
                         ? 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-100'
@@ -562,7 +577,7 @@ export function AgentTracePanel({
                     <span className="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 shrink-0">
                       {STAGE_LABELS[ev.stage] || cleanText(ev.stage, 'INFO').toUpperCase()}
                     </span>
-                    <span className="flex-1 leading-relaxed">{cleanText(ev.message)}</span>
+                    <span className="flex-1 min-w-0 break-words leading-relaxed">{cleanText(ev.message)}</span>
                     <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
                       {cleanText(ev.timestamp).slice(11, 19)}
                     </span>

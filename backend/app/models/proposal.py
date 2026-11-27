@@ -98,6 +98,10 @@ class ProjectRequirement(StrictModel):
     institution: str
     location: str
     visible_text: str
+    rubro_detectado: str = "general"
+    items_requeridos: list[dict[str, Any]] = Field(default_factory=list)
+    condiciones_operativas: list[str] = Field(default_factory=list)
+    criterios_calidad: list[str] = Field(default_factory=list)
     student_stations_required: int | None = None
     teacher_stations_required: int | None = None
     vault_blob_path: str

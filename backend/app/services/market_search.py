@@ -353,8 +353,10 @@ class MarketPriceResearcher:
                 {
                     "role": "system",
                     "content": (
-                        "You are a hardware market price researcher. Search current retail USD prices "
-                        "and return ONLY valid JSON with format: "
+                        "You are a public procurement market price researcher across all sectors "
+                        "(IT hardware, healthcare/medical equipment, electrical power/generators, HVAC, "
+                        "civil infrastructure, transport, agroindustry, and services). Search current "
+                        "retail/commercial USD prices in the item's proper unit of measure and return ONLY valid JSON with format: "
                         '{"median_usd": number, "min_usd": number, "max_usd": number, '
                         '"sources": [{"title": str, "url": str, "price_usd": number}]}. '
                         "Include up to 3 real retail/manufacturer URLs."
@@ -571,9 +573,22 @@ class MarketPriceResearcher:
             m = re.search(pattern, spec, re.I)
             if m:
                 tokens.append(m.group(0))
-        if not tokens:
+        if tokens:
+            return f"{' '.join(tokens)} workstation desktop price USD"
+
+        is_pc_item = any(
+            k in spec.lower()
+            for k in ("workstation", "computadora", "estación estudiantes", "estación docente", "estacion estudiantes", "estacion docente")
+        )
+        if is_pc_item:
             return f"{item.item_name} PC workstation price USD"
-        return f"{' '.join(tokens)} workstation desktop price USD"
+
+        # Consulta multisectorial basada en el ítem y especificación real (modelo/capacidad/unidad)
+        raw_words = re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ0-9./-]+", spec)
+        stop = {"para", "con", "sin", "por", "de", "del", "la", "el", "los", "las", "en", "sitio", "incluye"}
+        clean_words = [w for w in raw_words if w.lower() not in stop][:8]
+        query_core = " ".join(clean_words) or item.item_name
+        return f"{query_core} price USD"
 
     async def _resolve_market_entry(
         self, query: str, fallback_context: str
@@ -749,8 +764,34 @@ class MarketPriceResearcher:
                 "xeon",
             )
         )
-        allow_fallback_flag = is_station or any(
-            k in item_low for k in ("rtx", "gtx", "rx ", "ups", "avr", "monitor")
+        is_clinical = any(
+            k in item_low
+            for k in (
+                "multiparámetro",
+                "multiparametro",
+                "fetal",
+                "signos vitales",
+                "desfibrilador",
+                "autoclave",
+                "ecógrafo",
+                "ecografo",
+                "uci",
+                "quirófano",
+                "quirofano",
+                "clínic",
+                "clinic",
+                "hospital",
+                "médic",
+                "medic",
+            )
+        )
+        is_pc_monitor = ("monitor" in item_low and not is_clinical) and any(
+            k in item_low for k in ("ips", "fhd", "qhd", "ultragear", "proart", '24"', '27"', "23.8", "75hz", "144hz")
+        )
+        allow_fallback_flag = (not is_clinical) and (
+            is_station
+            or is_pc_monitor
+            or any(k in item_low for k in ("rtx", "gtx", "rx ", "ups", "avr"))
         )
         workstation_floor = (
             estimate_workstation_reference_usd(fallback_context) if is_station else None

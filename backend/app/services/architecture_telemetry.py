@@ -338,7 +338,7 @@ async def build_architecture_live_payload(
             "step": 4,
             "title": "4. AGENTE + TOOL LOOP",
             "short_label": "Agente + Tool Loop",
-            "badge": "Decimal · HW/PSU · Web Search",
+            "badge": "Decimal · Compatibilidad · Web Search",
             "files": [
                 _file_meta("backend/app/services/agent_graph.py"),
                 _file_meta("backend/app/services/deterministic_auditor.py"),
@@ -351,11 +351,11 @@ async def build_architecture_live_payload(
             ],
             "tech_summary": (
                 "Grafo de estados AgentStateGraph con bucle acotado de Tool Calling: aritmética exacta Python Decimal, "
-                "re-verificación OCR si hay descuadre, física HW/PSU/UPS y búsqueda web HTTPS paralela (timeout 4.5s)."
+                "re-verificación OCR si hay descuadre, auditoría de compatibilidad técnica, capacidad operativa/energética y búsqueda web HTTPS paralela (timeout 4.5s)."
             ),
             "jury_script": (
                 f"El LLM nunca suma ni inventa compatibilidades: agent_graph.py ejecuta herramientas deterministas exactas "
-                f"(Decimal, reglas de socket/DDR/PSU/UPS y market_search.py en HTTPS TLS 1.3). Detectamos {arithmetic_errors} "
+                f"(Decimal, reglas deterministas de compatibilidad y capacidad según el rubro y market_search.py en HTTPS TLS 1.3). Detectamos {arithmetic_errors} "
                 f"descuadre(s) aritméticos y {overprice_alerts} alerta(s) de sobreprecio."
             ),
         },

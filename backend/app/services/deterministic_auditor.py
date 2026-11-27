@@ -187,8 +187,25 @@ def _classify_protection(text: str) -> ProtectionType:
     return "unknown"
 
 
+def _resolve_project_rubro(project: ProjectRequirement | None) -> str:
+    """Obtiene el rubro detectado del proyecto con respaldo dinámico desde visible_text."""
+    if project is None:
+        return "general"
+    rubro = (project.rubro_detectado or "general").strip().lower()
+    if rubro != "general":
+        return rubro
+    from app.services.ingestor import extract_project_profile
+
+    inferred = extract_project_profile(
+        project.visible_text or "",
+        title=project.title or "",
+        location=project.location or "",
+    )["rubro_detectado"]
+    return str(inferred or "general")
+
+
 def _is_lab_project(project: ProjectRequirement | None) -> bool:
-    """Determina si el proyecto corresponde al caso de laboratorio de computación."""
+    """Determina si el proyecto corresponde al caso de laboratorio de computación TI."""
     if project is None:
         return True
     if (
@@ -196,6 +213,9 @@ def _is_lab_project(project: ProjectRequirement | None) -> bool:
         or project.teacher_stations_required is not None
     ):
         return True
+    rubro = _resolve_project_rubro(project)
+    if rubro not in {"general", "ti_computacion"}:
+        return False
     txt = f"{project.title} {project.visible_text}".lower().strip()
     if not txt:
         return True
@@ -227,7 +247,16 @@ _GENERIC_SCOPE_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("servidores", r"(?:servidores?|servers?)", ("servidor", "server", "poweredge", "proliant")),
     ("routers", r"(?:routers?|enrutadores?)", ("router", "enrutador", "mikrotik")),
     ("impresoras", r"(?:impresoras?|multifuncionales?)", ("impresora", "multifuncional")),
-    ("aires acondicionados", r"(?:aires?\s+acondicionados?|climatizaci[oó]n)", ("aire", "climatiz")),
+    ("aires acondicionados", r"(?:aires?\s+acondicionados?|climatizaci[oó]n|chillers?)", ("aire", "climatiz", "chiller", "split")),
+    ("monitores multiparámetro", r"(?:monitores?\s+multip[aá]rametros?)", ("multiparámetro", "multiparametro", "monitor")),
+    ("desfibriladores", r"(?:desfibrilador(?:es)?(?:\s+dea|\s+bif[aá]sicos?)?)", ("desfibrilador", "dea")),
+    ("autoclaves/esterilizadores", r"(?:autoclaves?|esterilizador(?:es)?)", ("autoclave", "esterilizador")),
+    ("ecógrafos", r"(?:ec[oó]grafos?|ultrasonidos?)", ("ecógrafo", "ecografo", "ultrasonido")),
+    ("camas clínicas", r"(?:camas?\s+cl[ií]nicas?|camillas?)", ("cama", "camilla")),
+    ("plantas eléctricas/generadores", r"(?:plantas?\s+el[eé]ctricas?|generador(?:es)?|grupos?\s+electr[oó]genos?)", ("planta", "generador", "electrógeno", "electrogeno")),
+    ("tableros de transferencia (ATS)", r"(?:tableros?\s+de\s+transferencia(?:\s+autom[aá]tica)?|\bats\b)", ("transferencia", "ats", "tablero")),
+    ("transformadores eléctricos", r"(?:transformador(?:es)?(?:\s+el[eé]ctricos?)?)", ("transformador",)),
+    ("vehículos/ambulancias", r"(?:ambulancias?|veh[ií]culos?|camiones?|autobuses?)", ("ambulancia", "vehículo", "vehiculo", "camión", "camion", "autobús")),
 )
 
 _SPANISH_NUM_WORDS = {
@@ -433,13 +462,28 @@ class DeterministicAuditor:
                     low,
                 )
             )
+            requires_ats = bool(
+                re.search(r"transferencia\s+autom[aá]tica|\bats\b", proj_txt)
+            )
+            excludes_ats = bool(
+                re.search(
+                    r"no\s+incluye\s+(?:tablero|ats|transferencia)|sin\s+(?:tablero|ats|transferencia)",
+                    low,
+                )
+            )
             missing_generic: list[str] = []
             if not has_items:
                 missing_generic.append("La propuesta no detalla ítems ni monto total cotizado")
             if requires_inst and excludes_inst:
                 missing_generic.append("Excluye instalación exigida por el proyecto")
+            if requires_ats and excludes_ats:
+                missing_generic.append(
+                    "Excluye tablero de transferencia automática (ATS) exigido por el proyecto"
+                )
 
+            covered_kws: set[str] = set()
             for req_qty, label, kw_tuple in _extract_generic_required_items(proj_txt):
+                covered_kws.update(kw_tuple)
                 found_qty = 0
                 for item in proposal.line_items:
                     seg = f"{item.item_name} {item.specification}".lower()
@@ -458,6 +502,30 @@ class DeterministicAuditor:
                     missing_generic.append(
                         f"Cantidad insuficiente de {label} ({found_qty}/{req_qty})"
                     )
+
+            if project and project.items_requeridos:
+                for req in project.items_requeridos:
+                    req_qty = req.get("quantity")
+                    kws = [str(k).lower() for k in (req.get("keywords") or []) if str(k).strip()]
+                    if not req_qty or not kws:
+                        continue
+                    if any(any(c in kw or kw in c for c in covered_kws) for kw in kws):
+                        continue
+                    found_qty = 0
+                    for item in proposal.line_items:
+                        seg = f"{item.item_name} {item.specification}".lower()
+                        if any(kw in seg for kw in kws):
+                            found_qty += int(item.quantity)
+                    if found_qty == 0 and any(kw in low for kw in kws):
+                        found_qty = 1
+                    if found_qty == 0:
+                        missing_generic.append(
+                            f"Falta ítem exigido por el proyecto: {req_qty} {req.get('item', '')}"
+                        )
+                    elif found_qty < int(req_qty):
+                        missing_generic.append(
+                            f"Cantidad insuficiente de {req.get('item', '')} ({found_qty}/{req_qty})"
+                        )
 
             return ScopeCheckResult(
                 passed=len(missing_generic) == 0,
@@ -831,10 +899,86 @@ class DeterministicAuditor:
 
         return issues
 
+    def _check_domain_compatibility(
+        self,
+        proposal: IngestedProposal,
+        project: ProjectRequirement | None,
+    ) -> list[str]:
+        """Evalúa compatibilidad eléctrica, normativa y operativa para cualquier rubro."""
+        if project is None:
+            return []
+        rubro = _resolve_project_rubro(project)
+        proj_txt = f"{project.title}\n{project.visible_text}".lower()
+        prop_txt = _full_proposal_text(proposal).lower()
+        issues: list[str] = []
+
+        # 1. Frecuencia eléctrica nacional 60Hz vs equipos 50Hz
+        expects_60hz = bool(
+            re.search(r"\b60\s*hz\b", proj_txt)
+            or rubro in {"energia_electrica", "climatizacion_hvac", "salud_hospitales"}
+        )
+        if (
+            expects_60hz
+            and re.search(r"\b50\s*hz\b", prop_txt)
+            and not re.search(r"50\s*/\s*60\s*hz|60\s*/\s*50\s*hz|60\s*hz", prop_txt)
+        ):
+            issues.append(
+                "Incompatibilidad de frecuencia eléctrica: equipo ofertado a 50Hz frente a red de 60Hz"
+            )
+
+        # 2. Fases (trifásico vs monofásico)
+        if (
+            re.search(r"\btrif[aá]sic[oa]\b", proj_txt)
+            and re.search(r"\bmonof[aá]sic[oa]\b", prop_txt)
+            and not re.search(r"\btrif[aá]sic[oa]\b", prop_txt)
+        ):
+            issues.append(
+                "Incompatibilidad de fases: el proyecto exige sistema trifásico y se oferta monofásico"
+            )
+
+        # 3. Tensión eléctrica (440V / 220V vs 110V exclusivo)
+        if (
+            re.search(r"\b(?:220|240|440|480)\s*v\b", proj_txt)
+            and re.search(r"\b(?:solo\s+)?110\s*v\b", prop_txt)
+            and not re.search(r"\b(?:220|240|440|480|110\s*/\s*220)\s*v\b", prop_txt)
+        ):
+            issues.append(
+                "Incompatibilidad de voltaje: equipo limitado a 110V frente a requerimiento 220V/440V"
+            )
+
+        # 4. Normativa clínica / sanitaria (Salud y Hospitales)
+        if rubro == "salud_hospitales" or "registro sanitario" in proj_txt or "mpps" in proj_txt:
+            m_clin = re.search(
+                r"sin\s+registro\s+sanitario|no\s+posee\s+registro\s+sanitario|"
+                r"uso\s+(?:exclusivo\s+)?veterinario|solo\s+para\s+investigaci[oó]n|"
+                r"reactivos?\s+incompatibles?|sistema\s+cerrado\s+incompatible",
+                prop_txt,
+            )
+            if m_clin:
+                issues.append(
+                    f"Incompatibilidad normativa/clínica: {m_clin.group(0)}"
+                )
+
+        # 5. Normativa COVENIN / obras civiles
+        if rubro == "obras_infraestructura" or "covenin" in proj_txt:
+            m_obr = re.search(
+                r"no\s+cumple\s+covenin|fuera\s+de\s+(?:la\s+)?norma\s+covenin|"
+                r"uso\s+residencial\s+ligero",
+                prop_txt,
+            )
+            if m_obr:
+                issues.append(
+                    f"Incompatibilidad normativa COVENIN/infraestructura: {m_obr.group(0)}"
+                )
+
+        return issues
+
     def check_hardware_compatibility(
-        self, proposal: IngestedProposal
+        self,
+        proposal: IngestedProposal,
+        project: ProjectRequirement | None = None,
     ) -> HardwareCompatibilityResult:
-        """Valida compatibilidad de CPU, placa madre, RAM, slots DIMM, GPU y gabinete."""
+        """Valida compatibilidad física/lógica en TI y compatibilidad técnica/normativa multisectorial."""
         issues: list[str] = []
         case_specs = [
             f"{it.item_name} | {it.specification}"
@@ -857,6 +1001,8 @@ class DeterministicAuditor:
         else:
             issues.extend(self._check_segment_hardware(_full_proposal_text(proposal), "Propuesta"))
 
+        issues.extend(self._check_domain_compatibility(proposal, project))
+
         # Deduplicar preservando orden
         dedup_issues = list(dict.fromkeys(issues))
         full = _full_proposal_text(proposal)
@@ -872,25 +1018,73 @@ class DeterministicAuditor:
             issues=dedup_issues,
         )
 
+    def _check_generic_domain_capacity(
+        self,
+        proposal: IngestedProposal,
+        project: ProjectRequirement | None,
+    ) -> list[str]:
+        """Valida dimensionamiento de capacidad (kVA, kW, BTU/toneladas, autonomía) en rubros no-PC."""
+        if project is None:
+            return []
+        proj_txt = f"{project.title}\n{project.visible_text}".lower()
+        prop_txt = _full_proposal_text(proposal).lower()
+        issues: list[str] = []
+
+        # 1. Generación / Energía eléctrica (kVA o kW)
+        req_kva_vals = [int(float(m.group(1))) for m in re.finditer(r"(\d+(?:\.\d+)?)\s*kva\b", proj_txt)]
+        prop_kva_vals = [int(float(m.group(1))) for m in re.finditer(r"(\d+(?:\.\d+)?)\s*kva\b", prop_txt)]
+        if req_kva_vals and prop_kva_vals:
+            req_kva = max(req_kva_vals)
+            prop_kva = max(prop_kva_vals)
+            if prop_kva < req_kva:
+                issues.append(
+                    f"Capacidad eléctrica ofertada ({prop_kva} kVA) insuficiente frente al requerimiento ({req_kva} kVA)"
+                )
+
+        # 2. Climatización HVAC (BTU / Toneladas de refrigeración TR)
+        req_btu_vals = [int(m.group(1).replace(",", "").replace(".", "")) for m in re.finditer(r"(\d{2,3}(?:[.,]\d{3})+|\d{5,6})\s*btu\b", proj_txt)]
+        req_btu_vals += [int(float(m.group(1)) * 12000) for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(?:toneladas?|tr)\b", proj_txt)]
+        prop_btu_vals = [int(m.group(1).replace(",", "").replace(".", "")) for m in re.finditer(r"(\d{2,3}(?:[.,]\d{3})+|\d{5,6})\s*btu\b", prop_txt)]
+        prop_btu_vals += [int(float(m.group(1)) * 12000) for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(?:toneladas?|tr)\b", prop_txt)]
+        if req_btu_vals and prop_btu_vals:
+            req_btu = max(req_btu_vals)
+            prop_btu = max(prop_btu_vals)
+            if prop_btu < req_btu:
+                issues.append(
+                    f"Capacidad térmica ofertada ({prop_btu:,} BTU) insuficiente frente a {req_btu:,} BTU requeridos"
+                )
+
+        # 3. Autonomía operativa (horas)
+        m_req_aut = re.search(r"autonom[ií]a\s+(?:m[ií]nima\s+)?(?:de\s+)?(\d+)\s*h", proj_txt)
+        m_prop_aut = re.search(r"autonom[ií]a\s+(?:de\s+)?(\d+)\s*h", prop_txt)
+        if m_req_aut and m_prop_aut:
+            if int(m_prop_aut.group(1)) < int(m_req_aut.group(1)):
+                issues.append(
+                    f"Autonomía ofertada ({m_prop_aut.group(1)}h) inferior al mínimo exigido ({m_req_aut.group(1)}h)"
+                )
+
+        return issues
+
     def check_power_capacity(
         self,
         proposal: IngestedProposal,
         project: ProjectRequirement | None = None,
     ) -> PowerCapacityResult:
-        """Valida dimensionamiento de PSU (W) y respaldo UPS/AVR (VA -> W)."""
+        """Valida dimensionamiento eléctrico/operativo (PSU/UPS en TI o kVA/BTU/autonomía por rubro)."""
         full = _full_proposal_text(proposal)
         low = full.lower()
         protection_type = _classify_protection(full)
         is_lab = _is_lab_project(project)
         if not is_lab and not _has_desktop_pc_hardware(full):
+            domain_issues = self._check_generic_domain_capacity(proposal, project)
             return PowerCapacityResult(
-                passed=True,
+                passed=len(domain_issues) == 0,
                 estimated_pc_watts=0,
                 detected_psu_watts=None,
                 detected_ups_va=None,
                 detected_ups_watts=None,
                 protection_type=protection_type,
-                issues=[],
+                issues=domain_issues,
             )
 
         cpu_tdp = _estimate_cpu_tdp(full)
@@ -1031,6 +1225,55 @@ class DeterministicAuditor:
                     )
                 )
                 break
+
+        universal_bad_patterns = (
+            (
+                re.compile(
+                    r"\brepotenciad[oa]s?\b|\breconstruid[oa]s?\b|\bsaldos?\s+de\s+inventario\b",
+                    re.I,
+                ),
+                "Equipos repotenciados, reconstruidos o saldos de inventario.",
+            ),
+            (
+                re.compile(
+                    r"lotes?\s+vencid[oa]s?|insumos?\s+vencid[oa]s?|\bcaducad[oa]s?\b|"
+                    r"fecha\s+de\s+vencimiento\s+expirad[oa]|pr[oó]xim[oa]s?\s+a\s+vencer|"
+                    r"calidad\s+inferior",
+                    re.I,
+                ),
+                "Insumos vencidos, próximos a caducar o de calidad inferior al estándar exigido.",
+            ),
+        )
+        for regex, msg in universal_bad_patterns:
+            m = regex.search(full)
+            if m:
+                issues.append(
+                    AuditIssue(
+                        code="obsolete_or_refurbished",
+                        severity="discard",
+                        title="Condición usada/vencida o calidad inferior",
+                        detail=msg,
+                        evidence=m.group(0),
+                    )
+                )
+                break
+
+        rubro = _resolve_project_rubro(project)
+        if not issues and (
+            rubro == "climatizacion_hvac"
+            or re.search(r"\b(?:aire\s+acondicionado|chiller|refrigerante)\b", full, re.I)
+        ):
+            r22_m = re.search(r"\br-?22\b", full, re.I)
+            if r22_m:
+                issues.append(
+                    AuditIssue(
+                        code="obsolete_or_refurbished",
+                        severity="discard",
+                        title="Tecnología o refrigerante obsoleto (R-22)",
+                        detail="El refrigerante R-22 está descontinuado por normativa ambiental.",
+                        evidence=r22_m.group(0),
+                    )
+                )
 
         if not issues and _is_lab_project(project):
             no_gpu_m = re.search(
@@ -1257,13 +1500,19 @@ class DeterministicAuditor:
                 )
             )
 
-        hardware = self.check_hardware_compatibility(proposal)
+        rubro = _resolve_project_rubro(project)
+        hardware = self.check_hardware_compatibility(proposal, project=project)
         if not hardware.passed:
+            hw_title = (
+                "Incompatibilidad técnica de hardware"
+                if rubro == "ti_computacion"
+                else "Incompatibilidad técnica / normativa"
+            )
             discard_issues.append(
                 AuditIssue(
                     code="hardware_incompatibility",
                     severity="discard",
-                    title="Incompatibilidad técnica de hardware",
+                    title=hw_title,
                     detail="; ".join(hardware.issues),
                 )
             )
@@ -1274,7 +1523,7 @@ class DeterministicAuditor:
                 AuditIssue(
                     code="insufficient_power",
                     severity="discard",
-                    title="Capacidad eléctrica (PSU/UPS) insuficiente",
+                    title="Capacidad técnica / energética insuficiente",
                     detail="; ".join(power.issues),
                 )
             )

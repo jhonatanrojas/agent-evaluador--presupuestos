@@ -8,6 +8,7 @@ from typing import Any
 
 from app.security.injection_shield import PromptInjectionShield
 from app.security.upload_guard import validate_uploaded_file
+from app.services.ingestor import extract_project_profile
 from app.services.openrouter_client import (
     OpenRouterClient,
     OpenRouterConfigError,
@@ -15,7 +16,7 @@ from app.services.openrouter_client import (
 )
 
 
-_SYSTEM_PROMPT = """Eres un asistente experto en contrataciones públicas y análisis técnico de Términos de Referencia (TdR).
+_SYSTEM_PROMPT = """Eres un asistente experto en contrataciones públicas del Estado y análisis técnico de Términos de Referencia (TdR) para cualquier rubro (TI, Salud/Hospitales, Energía Eléctrica, Climatización, Obras, Transporte, Agroindustria o Servicios Generales).
 Recibirás el texto sanitizado de un PDF de contexto (posiblemente truncado por límite de ventana).
 Debes extraer ÚNICAMENTE información real presente en el documento y devolver un JSON válido con las claves exactas:
 - "project_name": string breve con el título o nombre del proceso/proyecto (máx 120 caracteres).
@@ -90,12 +91,20 @@ def _extract_deterministic_context(sanitized_text: str) -> dict[str, Any]:
     if len(summary) > 420:
         summary = summary[:417].rstrip() + "..."
 
+    profile = extract_project_profile(sanitized_text, title=project_name, location=location)
+    if not highlights and profile["items_requeridos"]:
+        highlights = [str(it["min_spec"])[:140] for it in profile["items_requeridos"][:4]]
+
     return {
         "project_name": project_name,
         "location": location,
         "reference_budget_usd": _parse_budget_usd(sanitized_text),
         "summary": summary or "Documento PDF procesado en modo determinista local.",
         "scope_highlights": highlights,
+        "rubro_detectado": profile["rubro_detectado"],
+        "items_requeridos": profile["items_requeridos"],
+        "condiciones_operativas": profile["condiciones_operativas"],
+        "criterios_calidad": profile["criterios_calidad"],
     }
 
 
@@ -150,6 +159,10 @@ async def analyze_project_context_pdf(
         "reference_budget_usd": fallback["reference_budget_usd"],
         "summary": fallback["summary"],
         "scope_highlights": fallback["scope_highlights"],
+        "rubro_detectado": fallback["rubro_detectado"],
+        "items_requeridos": fallback["items_requeridos"],
+        "condiciones_operativas": fallback["condiciones_operativas"],
+        "criterios_calidad": fallback["criterios_calidad"],
         "llm_used": False,
         "mode": "deterministic_fallback",
         "notice": "",

@@ -327,12 +327,12 @@ export function ProposalEvidenceContent({
         </div>
       </section>
 
-      {/* Hardware y Protección Eléctrica */}
+      {/* Auditoría Técnica, Compatibilidad y Protección */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-xl p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between">
             <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> Hardware Detectado
+              <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> Compatibilidad Técnica y Normativa
             </h5>
             {typeof hardware.passed === 'boolean' && (
               <span
@@ -346,38 +346,55 @@ export function ProposalEvidenceContent({
               </span>
             )}
           </div>
-          <dl className="space-y-1.5 text-xs">
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">CPU:</dt>
-              <dd className="font-medium text-slate-900 dark:text-white text-right">
-                {cleanText(hardware.detected_cpu, 'No detallado')}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">Placa Madre:</dt>
-              <dd className="font-medium text-slate-900 dark:text-white text-right">
-                {cleanText(hardware.detected_motherboard, 'No detallada')}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">Memoria RAM:</dt>
-              <dd className="font-medium text-slate-900 dark:text-white text-right">
-                {cleanText(hardware.detected_ram, 'No detallada')}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">GPU:</dt>
-              <dd className="font-medium text-slate-900 dark:text-white text-right">
-                {cleanText(hardware.detected_gpu, 'Integrada / No detallada')}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">Gabinete:</dt>
-              <dd className="font-medium text-slate-900 dark:text-white text-right">
-                {cleanText(hardware.detected_case, 'No detallado')}
-              </dd>
-            </div>
-          </dl>
+          {hardware.detected_cpu || hardware.detected_motherboard || hardware.detected_ram || hardware.detected_gpu ? (
+            <dl className="space-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Procesador / Núcleo:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(hardware.detected_cpu, 'No detallado')}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Placa Base:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(hardware.detected_motherboard, 'No detallada')}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Memoria RAM:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(hardware.detected_ram, 'No detallada')}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Gráficos (GPU):</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(hardware.detected_gpu, 'Integrada / N/A')}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Chasis / Gabinete:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(hardware.detected_case, 'No detallado')}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <dl className="space-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Ítems evaluados:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {lineItems.length} renglón(es)
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600 dark:text-slate-400">Especificación principal:</dt>
+                <dd className="font-medium text-slate-900 dark:text-white text-right">
+                  {cleanText(lineItems[0]?.specification || lineItems[0]?.item_name, 'Validada por auditoría')}
+                </dd>
+              </div>
+            </dl>
+          )}
           {hardware.issues?.length > 0 && (
             <div className="pt-1 text-xs text-rose-800 dark:text-rose-200 space-y-0.5">
               {hardware.issues.map((iss, idx) => (
@@ -390,7 +407,7 @@ export function ProposalEvidenceContent({
         <div className="rounded-xl p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between">
             <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-amber-500" /> Protección y Garantía
+              <Zap className="w-4 h-4 text-amber-500" /> Capacidad Operativa y Garantía
             </h5>
             {typeof power.passed === 'boolean' && (
               <span
@@ -406,25 +423,29 @@ export function ProposalEvidenceContent({
           </div>
           <dl className="space-y-1.5 text-xs">
             <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">Protección:</dt>
+              <dt className="text-slate-600 dark:text-slate-400">Protección / Respaldo:</dt>
               <dd className="font-medium text-slate-900 dark:text-white text-right">
                 {PROTECTION_META[proposal.protection_type] || PROTECTION_META.unknown}
               </dd>
             </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">Consumo / PSU:</dt>
-              <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
-                {power.estimated_pc_watts ? `${power.estimated_pc_watts}W est.` : 'N/D'} /{' '}
-                {power.detected_psu_watts ? `${power.detected_psu_watts}W PSU` : 'N/D'}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-slate-600 dark:text-slate-400">UPS / AVR:</dt>
-              <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
-                {power.detected_ups_va ? `${power.detected_ups_va} VA` : 'N/D'}
-                {power.detected_ups_watts ? ` (${power.detected_ups_watts}W)` : ''}
-              </dd>
-            </div>
+            {(power.estimated_pc_watts > 0 || power.detected_psu_watts || power.detected_ups_va) && (
+              <>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-600 dark:text-slate-400">Consumo / Fuente:</dt>
+                  <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
+                    {power.estimated_pc_watts ? `${power.estimated_pc_watts}W est.` : 'N/D'} /{' '}
+                    {power.detected_psu_watts ? `${power.detected_psu_watts}W` : 'N/D'}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-600 dark:text-slate-400">UPS / AVR:</dt>
+                  <dd className="font-mono tabular-nums text-slate-900 dark:text-white text-right">
+                    {power.detected_ups_va ? `${power.detected_ups_va} VA` : 'N/D'}
+                    {power.detected_ups_watts ? ` (${power.detected_ups_watts}W)` : ''}
+                  </dd>
+                </div>
+              </>
+            )}
             <div className="flex justify-between gap-2">
               <dt className="text-slate-600 dark:text-slate-400">Garantía:</dt>
               <dd className="font-medium text-slate-900 dark:text-white text-right">{warranty}</dd>

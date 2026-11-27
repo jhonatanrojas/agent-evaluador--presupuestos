@@ -120,8 +120,58 @@ def _score_station_hw(text: str, role_prefix: str = "") -> tuple[float, list[str
     return min(100.0, score), reasons
 
 
-def _score_performance(proposal: IngestedProposal) -> tuple[float, list[str]]:
-    """Evalúa rendimiento ponderando 10 estaciones de estudiantes (78%) y 1 docente (22%)."""
+def _score_generic_sector_performance(
+    proposal: IngestedProposal, project: ProjectRequirement | None
+) -> tuple[float, list[str]]:
+    """Puntúa propuestas de cualquier rubro institucional (salud, energía, HVAC, obras, transporte, servicios)."""
+    text = _full_proposal_text(proposal).lower()
+    reasons: list[str] = []
+    score = 48.0
+
+    detailed_specs = sum(1 for it in proposal.line_items if len((it.specification or "").strip()) >= 12)
+    score += min(18.0, detailed_specs * 4.5)
+    if detailed_specs > 0:
+        reasons.append(f"Especificación técnica detallada en {detailed_specs} renglón(es)")
+
+    if re.search(
+        r"\b(?:iso\s*\d+|covenin|sencamer|ce\b|fda\b|ul\b|ieee|ashrae|mpps|registro\s+sanitario)\b",
+        text,
+    ):
+        score += 14.0
+        reasons.append("Certificaciones y cumplimiento normativo verificable")
+
+    if re.search(r"\b(?:nuevo|original|f[aá]brica|sellad[oa])\b", text):
+        score += 6.0
+
+    if project and project.items_requeridos:
+        matched_reqs = sum(
+            1
+            for req in project.items_requeridos
+            if any(kw in text for kw in (req.get("keywords") or []))
+        )
+        coverage = matched_reqs / max(1, len(project.items_requeridos))
+        score += round(coverage * 14.0, 2)
+        if matched_reqs == len(project.items_requeridos):
+            reasons.append("Cobertura íntegra de ítems exigidos en TdR")
+
+    return min(100.0, score), reasons
+
+
+def _score_performance(
+    proposal: IngestedProposal, project: ProjectRequirement | None = None
+) -> tuple[float, list[str]]:
+    """Evalúa rendimiento técnico (10+1 en laboratorio TI o criterios del rubro institucional)."""
+    full_txt = _full_proposal_text(proposal)
+    has_pc = bool(
+        re.search(
+            r"\b(?:ryzen|core\s+i[3579]|core\s+ultra|xeon|rtx\s*\d{4}|gtx\s*\d{3,4}|rx\s*\d{4})\b",
+            full_txt,
+            re.I,
+        )
+    )
+    if project is not None and project.rubro_detectado not in {"general", "ti_computacion"} and not has_pc:
+        return _score_generic_sector_performance(proposal, project)
+
     student_parts: list[str] = []
     teacher_parts: list[str] = []
 
@@ -140,14 +190,37 @@ def _score_performance(proposal: IngestedProposal) -> tuple[float, list[str]]:
         reasons = list(dict.fromkeys([*s_reasons[:3], *t_reasons[:2]]))
         return min(100.0, combined), reasons
 
-    return _score_station_hw(_full_proposal_text(proposal))
+    if has_pc or any(k in full_txt.lower() for k in ("estaci", "workstation", "computadora")):
+        return _score_station_hw(full_txt)
+    return _score_generic_sector_performance(proposal, project)
 
 
 def _score_protection_and_peripherals(
-    proposal: IngestedProposal, power: PowerCapacityResult
+    proposal: IngestedProposal,
+    power: PowerCapacityResult,
+    project: ProjectRequirement | None = None,
 ) -> tuple[float, list[str]]:
     text = _full_proposal_text(proposal).lower()
-    reasons: list[str] = []
+    has_pc = bool(
+        re.search(
+            r"\b(?:ryzen|core\s+i[3579]|core\s+ultra|xeon|rtx\s*\d{4}|gtx\s*\d{3,4}|rx\s*\d{4})\b",
+            text,
+        )
+    )
+    if project is not None and project.rubro_detectado not in {"general", "ti_computacion"} and not has_pc:
+        reasons: list[str] = []
+        score = 52.0
+        if re.search(r"\b(?:ats|transferencia\s+autom[aá]tica|ups|respaldo|redundan|protecci[oó]n)\b", text):
+            score += 18.0
+            reasons.append("Respaldo operativo / transferencia o protección integrada")
+        if re.search(r"instalaci[oó]n|puesta\s+en\s+marcha|montaje|calibraci[oó]n|capacitaci[oó]n", text):
+            score += 18.0
+            reasons.append("Instalación, calibración y puesta en marcha en sitio")
+        if power.passed:
+            score += 12.0
+        return min(100.0, score), reasons
+
+    reasons = []
 
     prot_map = {
         "ups_pure_sine": 58.0,
@@ -265,8 +338,10 @@ class ProposalRanker:
         if extra_issues:
             discard_issues.extend(extra_issues)
 
-        perf_score, perf_reasons = _score_performance(proposal)
-        prot_score, prot_reasons = _score_protection_and_peripherals(proposal, power)
+        perf_score, perf_reasons = _score_performance(proposal, project=project)
+        prot_score, prot_reasons = _score_protection_and_peripherals(
+            proposal, power, project=project
+        )
         war_score, war_reasons = _score_warranty_and_support(proposal)
 
         status = "discarded" if discard_issues else "valid"
@@ -425,21 +500,40 @@ class ProposalRanker:
             }
             for ev in valid
         ]
+        is_generic_sector = (
+            project is not None
+            and project.rubro_detectado not in {"general", "ti_computacion"}
+        )
         proj_context = (
             project.visible_text[:1200]
             if project and project.visible_text
-            else "Laboratorio de computación: 10 equipos estudiantes + 1 docente para programación, diseño 3D y edición de video."
+            else (
+                "Contratación pública institucional evaluada bajo criterios de cumplimiento "
+                "técnico, normativa aplicable, respaldo operativo, garantía y menor Costo Total Real (TCO)."
+            )
         )
-        system_prompt = (
-            "Eres un comité técnico-financiero que ordena SOLO propuestas ya validadas "
-            "según la Sección 3.B del reto: (1) calidad técnica y rendimiento para programación, "
-            "diseño 3D y edición de video; (2) protección eléctrica (UPS > Supresor+AVR > solo AVR) y periféricos; "
-            "(3) garantía y soporte; (4) costo total real (TCO): la mejor no es necesariamente la más barata, "
-            "pero si dos son prácticamente equivalentes en lo técnico (diferencia <= 2.5 pts en technical_quality), "
-            "va primero la de menor TCO. Cuando haya brecha técnica clara (> 2.5 pts en technical_quality), "
-            "respeta estrictamente la superioridad técnica (CPU multi-núcleo, protección eléctrica doble/UPS y mayor garantía). "
-            "Responde únicamente en JSON válido."
-        )
+        if is_generic_sector:
+            assert project is not None
+            system_prompt = (
+                f"Eres un comité técnico-financiero que ordena SOLO propuestas ya validadas del rubro '{project.rubro_detectado}': "
+                "(1) cumplimiento técnico, especificaciones superiores y certificaciones del rubro; "
+                "(2) respaldo operativo/energético, instalación y puesta en marcha; "
+                "(3) garantía y soporte local; (4) costo total real (TCO): la mejor no es necesariamente la más barata, "
+                "pero si dos son prácticamente equivalentes en lo técnico (diferencia <= 2.5 pts en technical_quality), "
+                "va primero la de menor TCO. Cuando haya brecha técnica clara (> 2.5 pts en technical_quality), "
+                "respeta estrictamente la superioridad técnica. Responde únicamente en JSON válido."
+            )
+        else:
+            system_prompt = (
+                "Eres un comité técnico-financiero que ordena SOLO propuestas ya validadas "
+                "según la Sección 3.B del reto: (1) calidad técnica y rendimiento para programación, "
+                "diseño 3D y edición de video; (2) protección eléctrica (UPS > Supresor+AVR > solo AVR) y periféricos; "
+                "(3) garantía y soporte; (4) costo total real (TCO): la mejor no es necesariamente la más barata, "
+                "pero si dos son prácticamente equivalentes en lo técnico (diferencia <= 2.5 pts en technical_quality), "
+                "va primero la de menor TCO. Cuando haya brecha técnica clara (> 2.5 pts en technical_quality), "
+                "respeta estrictamente la superioridad técnica (CPU multi-núcleo, protección eléctrica doble/UPS y mayor garantía). "
+                "Responde únicamente en JSON válido."
+            )
         user_prompt = (
             f"Contexto del proyecto:\n{proj_context}\n\n"
             f"Propuestas válidas (en orden determinista preliminar):\n"

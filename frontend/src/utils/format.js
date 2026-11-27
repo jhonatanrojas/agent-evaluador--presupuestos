@@ -16,18 +16,20 @@ export function safeNumber(value, fallback = 0) {
 
 export function formatUsd(amount) {
   const n = safeNumber(amount, 0);
-  return `$${n.toLocaleString('en-US', {
+  const abs = Math.abs(n).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+  return `${n < 0 ? '-' : ''}$${abs}`;
 }
 
 export function formatVes(amount) {
   const n = safeNumber(amount, 0);
-  return `Bs. ${n.toLocaleString('en-US', {
+  const abs = Math.abs(n).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+  return `${n < 0 ? '-' : ''}Bs. ${abs}`;
 }
 
 export function formatMoney(usd, ves, mode = 'usd') {
@@ -178,12 +180,12 @@ export const DISCARD_CAUSE_META = {
     cls: 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40',
   },
   hardware_incompatibility: {
-    label: 'Incompatibilidad Hardware',
+    label: 'Incompatibilidad Técnica',
     icon: '🔌',
     cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
   },
   insufficient_power: {
-    label: 'Capacidad Eléctrica Insuficiente',
+    label: 'Capacidad / Energía Insuficiente',
     icon: '⚡',
     cls: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40',
   },
@@ -203,7 +205,7 @@ export const DISCARD_CAUSE_META = {
     cls: 'bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:border-orange-500/30',
   },
   obsolete_or_refurbished: {
-    label: 'Obsoleto / Reciclado',
+    label: 'Obsoleto / Calidad Inferior',
     icon: '♻️',
     cls: 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-700/40 dark:text-slate-200 dark:border-slate-600',
   },

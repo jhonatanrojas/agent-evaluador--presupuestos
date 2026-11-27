@@ -112,11 +112,11 @@ export const DEMO_ARCHITECTURE_TELEMETRY = {
       id: 'agent_loop',
       step: 4,
       title: 'Agente + Tool Loop',
-      subtitle: 'Decimal · HW/PSU · Web Live',
+      subtitle: 'Decimal · Auditoría Técnica · Web Live',
       files: [
         'backend/app/services/deterministic_auditor.py',
         'backend/app/services/market_search.py',
-        'backend/app/agents/auditor.py',
+        'backend/app/services/agent_graph.py',
       ],
       line_count: 1184,
       status: 'active',
@@ -124,9 +124,9 @@ export const DEMO_ARCHITECTURE_TELEMETRY = {
       metric_label: 'Consultas web TLS 1.3',
       metric_value: '18 · web_live',
       summary:
-        'Orquesta OpenRouter con herramientas deterministas: aritmetica Decimal exacta, matriz tecnica HW/PSU y precios reales en vivo.',
+        'Orquesta OpenRouter con herramientas deterministas: aritmetica Decimal exacta, auditoria de compatibilidad y capacidad por rubro y precios reales en vivo.',
       jury_script:
-        'El LLM nunca adivina calculos ni precios. Invoca herramientas exactas en Python: auditoria aritmetica con Decimal, matriz de compatibilidad CPU/RAM/PSU y busqueda web real HTTPS TLS 1.3 con fuentes citables.',
+        'El LLM nunca adivina calculos ni precios. Invoca herramientas exactas en Python: auditoria aritmetica con Decimal, matriz de compatibilidad tecnica y capacidad por rubro, y busqueda web real HTTPS TLS 1.3 con fuentes citables.',
     },
     {
       id: 'tco_ranker',
@@ -1047,11 +1047,11 @@ export function Architecture25DView({
           id: 'err-hw',
           code: 'P6',
           label: 'MicroSistemas Caracas',
-          shortTag: 'PSU Incomp.',
+          shortTag: 'Incomp. Técnica',
           format: 'pdf',
           outcome: 'quarantine',
           divertStage: 'agent_loop',
-          reason: 'Incompatibilidad HW',
+          reason: 'Incompatibilidad Técnica',
           color: '#dc2626',
           rank: null,
           tco: null,
@@ -1079,7 +1079,12 @@ export function Architecture25DView({
       let briefReason = 'Descarte Auditado';
       if (stage === 'shield' || summaryLower.includes('injection')) briefReason = 'Prompt Injection';
       else if (summaryLower.includes('aritm')) briefReason = 'Error Aritmetico';
-      else if (summaryLower.includes('hw') || summaryLower.includes('psu')) briefReason = 'Incompatibilidad HW';
+      else if (
+        summaryLower.includes('hw') ||
+        summaryLower.includes('psu') ||
+        summaryLower.includes('incompat') ||
+        summaryLower.includes('capac')
+      ) briefReason = 'Incompatibilidad Técnica';
       else if (summaryLower.includes('sobreprecio')) briefReason = 'Sobreprecio Web';
 
       return {
@@ -1749,8 +1754,8 @@ export function Architecture25DView({
         },
         {
           key: 'tool-hw',
-          title: 'Compatibilidad HW / PSU',
-          subtitle: 'Matriz CPU · RAM · Potencia',
+          title: 'Compatibilidad & Capacidad',
+          subtitle: 'Auditoría Técnica · Normativa · Carga',
           accent: '#7c3aed',
           x: Math.max(width * 0.76, width - 270),
           y: hudTopReserveY + 118,
@@ -1815,7 +1820,7 @@ export function Architecture25DView({
           sim.quarantinedTotal,
         );
         const qTitle = `CUARENTENA · Descartadas: ${qCountDisplay}`;
-        const qReason = lastQuarantineReasonRef.current || 'Prompt Injection · HW · Aritm.';
+        const qReason = lastQuarantineReasonRef.current || 'Prompt Injection · Técnica · Aritm.';
         const qW = measureCardWidth(qTitle, qReason, '700 11.5px Inter, system-ui, sans-serif', 216, 280);
         const qH = 52;
         boxes.push({
@@ -2249,7 +2254,7 @@ export function Architecture25DView({
                 Decimal Exacto
               </div>
               <div className={`rounded-lg p-2 ${isDark ? 'bg-slate-900' : 'bg-white border border-slate-200'}`}>
-                Matriz HW / PSU
+                Compatibilidad &amp; Capacidad
               </div>
               <div className={`rounded-lg p-2 ${isDark ? 'bg-slate-900' : 'bg-white border border-slate-200'}`}>
                 Web TLS 1.3

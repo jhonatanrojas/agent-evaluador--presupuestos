@@ -262,7 +262,7 @@ export function ForensicXRayViewer({ evaluationId, proposal }) {
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-100 font-semibold">
                 <Zap className="w-3.5 h-3.5 text-amber-600" />
-                Choque Hardware / Energía ({overlays.conflicts.length})
+                Choque Técnico / Capacidad ({overlays.conflicts.length})
               </span>
               {overlays.arithmetic.length > 0 && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-900 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-100 font-semibold">

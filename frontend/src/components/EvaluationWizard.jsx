@@ -22,7 +22,7 @@ import {
   Sparkles,
   Loader2,
 } from 'lucide-react';
-import { MULTIMODAL_BADGE, formatFileSize, getExt } from '../utils/format';
+import { MULTIMODAL_BADGE, formatFileSize, getExt, safeNumber } from '../utils/format';
 import { AgentTracePanel } from './AgentTracePanel';
 
 const MAX_CONTEXT_PDF_BYTES = 5 * 1024 * 1024;
@@ -471,8 +471,8 @@ export function EvaluationWizard({
                   {contextSummary?.text_chars_total > 0 && (
                     <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       {contextSummary.truncated
-                        ? `${contextSummary.text_chars_sent.toLocaleString('es-VE')} / ${contextSummary.text_chars_total.toLocaleString('es-VE')} chars (recortado)`
-                        : `${contextSummary.text_chars_total.toLocaleString('es-VE')} chars analizados`}
+                        ? `${safeNumber(contextSummary.text_chars_sent, 0).toLocaleString('es-VE')} / ${safeNumber(contextSummary.text_chars_total, 0).toLocaleString('es-VE')} chars (recortado)`
+                        : `${safeNumber(contextSummary.text_chars_total, 0).toLocaleString('es-VE')} chars analizados`}
                     </span>
                   )}
                 </div>
@@ -508,7 +508,7 @@ export function EvaluationWizard({
                 type="text"
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-                placeholder="Ej. Dotación de Laboratorio de Computación"
+                placeholder="Ej. Dotación Clínica, Planta Eléctrica o Laboratorio TI"
                 className="w-full h-10 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400"
               />
             </div>
@@ -598,7 +598,8 @@ export function EvaluationWizard({
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              disabled={practiceLoading}
+              disabled={practiceLoading || isAuditor}
+              title={isAuditor ? 'Rol Auditor: solo lectura' : undefined}
               onClick={onLoadPracticeBatch}
               className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-semibold transition disabled:opacity-60"
             >
@@ -817,7 +818,7 @@ export function EvaluationWizard({
                   Contraste web de precios de mercado en tiempo real
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  Valida CPU, GPU, RAM y UPS contra precios reales en línea con caché cifrada.
+                  Valida los ítems cotizados contra precios reales del mercado en línea con caché cifrada.
                 </p>
               </div>
             </div>
@@ -850,19 +851,10 @@ export function EvaluationWizard({
           )}
 
           {isCargador && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-100 px-4 py-3 text-xs">
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-100 px-4 py-3 text-xs">
               <span>
                 <strong>Rol Analista de Contrataciones:</strong> puedes registrar el expediente en etapa «En recepción». La ejecución de auditoría IA requiere rol Evaluador o Comité.
               </span>
-              <button
-                type="button"
-                disabled={savingReception || proposalFiles.length === 0}
-                onClick={onSaveReceptionOnly}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white hover:bg-indigo-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 font-semibold transition disabled:opacity-50"
-              >
-                <FolderPlus className="w-4 h-4" />
-                {savingReception ? 'Guardando...' : 'Guardar en Recepción'}
-              </button>
             </div>
           )}
 
@@ -877,23 +869,38 @@ export function EvaluationWizard({
               <span>Atrás</span>
             </button>
 
-            <button
-              type="button"
-              disabled={isRunning || proposalFiles.length === 0 || !canExecuteAudit}
-              title={
-                !canExecuteAudit
-                  ? 'Permiso requerido: Evaluador Técnico-Financiero o Comité de Adjudicación'
-                  : undefined
-              }
-              onClick={onStartAudit}
-              className="inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-400 text-white text-sm font-semibold shadow-sm transition"
-            >
-              {!canExecuteAudit && <Lock className="w-4 h-4" strokeWidth={1.75} />}
-              <span>
-                {isRunning ? 'Ejecutando Auditoría...' : 'Iniciar Auditoría Autónoma'}
-              </span>
-              {canExecuteAudit && <ArrowRight className="w-4 h-4" strokeWidth={1.75} />}
-            </button>
+            {isCargador ? (
+              <button
+                type="button"
+                disabled={savingReception || proposalFiles.length === 0}
+                title={proposalFiles.length === 0 ? 'Adjunta al menos una propuesta' : undefined}
+                onClick={onSaveReceptionOnly}
+                className="inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-400 text-white text-sm font-semibold shadow-sm transition"
+              >
+                <FolderPlus className="w-4 h-4" strokeWidth={1.75} />
+                <span>{savingReception ? 'Guardando...' : 'Guardar en Recepción'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isRunning || proposalFiles.length === 0 || !canExecuteAudit}
+                title={
+                  !canExecuteAudit
+                    ? 'Permiso requerido: Evaluador Técnico-Financiero o Comité de Adjudicación'
+                    : proposalFiles.length === 0
+                    ? 'Adjunta al menos una propuesta antes de iniciar la auditoría'
+                    : undefined
+                }
+                onClick={onStartAudit}
+                className="inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-500 dark:disabled:bg-slate-800 dark:disabled:text-slate-400 text-white text-sm font-semibold shadow-sm transition"
+              >
+                {!canExecuteAudit && <Lock className="w-4 h-4" strokeWidth={1.75} />}
+                <span>
+                  {isRunning ? 'Ejecutando Auditoría...' : 'Iniciar Auditoría Autónoma'}
+                </span>
+                {canExecuteAudit && <ArrowRight className="w-4 h-4" strokeWidth={1.75} />}
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -901,34 +908,6 @@ export function EvaluationWizard({
       {/* PASO 3: Sala de Procesamiento en Vivo (SSE) */}
       {wizardStep === 3 && (
         <div className="space-y-4">
-          <AgentTracePanel
-            events={traceEvents}
-            progress={progress}
-            isRunning={isRunning}
-            totalProposals={proposalFiles.length}
-            enableLiveWeb={enableLiveWeb}
-            report={report}
-          />
-
-          {error && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-rose-900 dark:text-rose-100 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-xl px-4 py-3"
-            >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                {error}
-              </span>
-              <button
-                type="button"
-                onClick={() => setWizardStep(2)}
-                className="h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-semibold"
-              >
-                Volver al Paso 2
-              </button>
-            </div>
-          )}
-
           {!isRunning && report && (
             <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
               <div className="flex items-center gap-3">
@@ -963,6 +942,34 @@ export function EvaluationWizard({
                   <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               </div>
+            </div>
+          )}
+
+          <AgentTracePanel
+            events={traceEvents}
+            progress={progress}
+            isRunning={isRunning}
+            totalProposals={proposalFiles.length}
+            enableLiveWeb={enableLiveWeb}
+            report={report}
+          />
+
+          {error && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-rose-900 dark:text-rose-100 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-xl px-4 py-3"
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {error}
+              </span>
+              <button
+                type="button"
+                onClick={() => setWizardStep(2)}
+                className="h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-semibold"
+              >
+                Volver al Paso 2
+              </button>
             </div>
           )}
         </div>
