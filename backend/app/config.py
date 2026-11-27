@@ -47,6 +47,8 @@ class Settings:
     backend_port: int = 8000
     frontend_origin: str = "http://localhost:5173"
     max_upload_size_mb: int = 25
+    max_context_pdf_size_mb: int = 5
+    max_context_llm_chars: int = 12000
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -87,6 +89,8 @@ class Settings:
             backend_port=int(os.getenv("BACKEND_PORT", "8000")),
             frontend_origin=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
             max_upload_size_mb=int(os.getenv("MAX_UPLOAD_SIZE_MB", "25")),
+            max_context_pdf_size_mb=int(os.getenv("MAX_CONTEXT_PDF_SIZE_MB", "5")),
+            max_context_llm_chars=int(os.getenv("MAX_CONTEXT_LLM_CHARS", "12000")),
         )
 
 

@@ -192,3 +192,118 @@ def test_collusion_detector_flags_shared_author_and_cover_bidding() -> None:
     signals = {f["signal"] for f in res["findings"]}
     assert "Autor interno compartido" in signals
     assert "Escalonamiento +10%" in signals
+
+
+def test_analyze_context_pdf_with_llm_and_fallback_and_size_limit(tmp_path: Path) -> None:
+    import asyncio
+    from app.services.context_analyzer import analyze_project_context_pdf
+    from app.services.openrouter_client import OpenRouterError
+
+    vault = VaultService(
+        master_key=VaultService.generate_master_key_hex(),
+        storage_dir=tmp_path / "vault",
+    )
+    app = create_app(vault=vault, db_path=tmp_path / "app.db")
+    client = TestClient(app)
+    headers = _login(client, "evaluador", "Evaluador2026!")
+
+    pdf_path = ROOT_DIR / "doc_hack" / "proyecto.pdf"
+    if not pdf_path.exists():
+        pdf_path = ROOT_DIR / "proyecto.pdf"
+    pdf_bytes = pdf_path.read_bytes()
+
+    # 1. Sin LLM configurado -> HTTP 200 fallback determinista no bloqueante
+    app.state.evaluation_manager.openrouter_client = None
+    res_no_llm = client.post(
+        "/api/v1/projects/analyze-context",
+        headers=headers,
+        files={"project_file": ("proyecto.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert res_no_llm.status_code == 200, res_no_llm.text
+    body_no_llm = res_no_llm.json()
+    assert body_no_llm["mode"] == "deterministic_fallback"
+    assert body_no_llm["llm_used"] is False
+    assert body_no_llm["project_name"]
+    assert body_no_llm["summary"]
+
+    # 2. LLM activo mockeado -> HTTP 200 resumen IA
+    class _WorkingLLM:
+        def is_configured(self) -> bool:
+            return True
+
+        async def chat_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.0):
+            assert "proyecto.pdf" in user_prompt
+            return {
+                "project_name": "Dotación Integral Laboratorio IA",
+                "location": "Caracas, Distrito Capital",
+                "reference_budget_usd": 24500.5,
+                "summary": "Adquisición de 10 estaciones de trabajo y 1 estación docente con protección eléctrica.",
+                "scope_highlights": ["10 PCs estudiante", "1 PC docente"],
+            }
+
+    app.state.evaluation_manager.openrouter_client = _WorkingLLM()
+    res_llm = client.post(
+        "/api/v1/projects/analyze-context",
+        headers=headers,
+        files={"project_file": ("proyecto.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert res_llm.status_code == 200, res_llm.text
+    body_llm = res_llm.json()
+    assert body_llm["mode"] == "llm"
+    assert body_llm["llm_used"] is True
+    assert body_llm["project_name"] == "Dotación Integral Laboratorio IA"
+    assert body_llm["location"] == "Caracas, Distrito Capital"
+    assert body_llm["reference_budget_usd"] == 24500.5
+
+    # 3. LLM falla con error -> HTTP 200 fallback no bloqueante
+    class _FailingLLM:
+        def is_configured(self) -> bool:
+            return True
+
+        async def chat_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.0):
+            raise OpenRouterError("Simulated HTTP 500 upstream")
+
+    app.state.evaluation_manager.openrouter_client = _FailingLLM()
+    res_fail_llm = client.post(
+        "/api/v1/projects/analyze-context",
+        headers=headers,
+        files={"project_file": ("proyecto.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert res_fail_llm.status_code == 200, res_fail_llm.text
+    body_fail = res_fail_llm.json()
+    assert body_fail["mode"] == "deterministic_fallback"
+    assert body_fail["llm_used"] is False
+    assert body_fail["project_name"]
+
+    # 4. Límite de peso (> 5 MB) bloqueado con HTTP 400 + auditoría
+    oversized_pdf = b"%PDF-1.4\n" + (b"0" * (5 * 1024 * 1024 + 512))
+    res_huge = client.post(
+        "/api/v1/projects/analyze-context",
+        headers=headers,
+        files={"project_file": ("gigante.pdf", oversized_pdf, "application/pdf")},
+    )
+    assert res_huge.status_code == 400
+    assert "límite de 5 mb" in res_huge.json()["detail"].lower()
+
+    # 5. Límite de ventana LLM recorta caracteres sin romper
+    direct_res = asyncio.run(
+        analyze_project_context_pdf(
+            pdf_bytes,
+            "proyecto.pdf",
+            content_type="application/pdf",
+            max_llm_chars=120,
+            openrouter_client=_WorkingLLM(),
+        )
+    )
+    assert direct_res["truncated"] is True
+    assert direct_res["text_chars_sent"] == 120
+    assert direct_res["mode"] == "llm"
+
+    # 6. Auditor bloqueado por RBAC (403)
+    auditor_headers = _login(client, "auditor", "Auditor2026!")
+    res_rbac = client.post(
+        "/api/v1/projects/analyze-context",
+        headers=auditor_headers,
+        files={"project_file": ("proyecto.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert res_rbac.status_code == 403

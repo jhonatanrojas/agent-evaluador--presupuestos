@@ -403,3 +403,17 @@ export async function verifyDocumentSeal(sealId) {
   if (!res.ok) throw new Error(body.detail || 'No se pudo consultar el sello');
   return body;
 }
+
+export async function analyzeProjectContextPdf(file) {
+  const fd = new FormData();
+  fd.append('project_file', file);
+  const res = await fetch(`${API_BASE}/projects/analyze-context`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders(),
+    body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || 'No se pudo analizar el PDF de contexto');
+  return body;
+}

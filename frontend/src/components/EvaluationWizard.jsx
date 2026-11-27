@@ -19,9 +19,13 @@ import {
   Files,
   Cpu,
   FolderPlus,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 import { MULTIMODAL_BADGE, formatFileSize, getExt } from '../utils/format';
 import { AgentTracePanel } from './AgentTracePanel';
+
+const MAX_CONTEXT_PDF_BYTES = 5 * 1024 * 1024;
 
 const ALLOWED_EXTS = new Set(['pdf', 'xlsx', 'jpg', 'jpeg', 'png']);
 const DANGEROUS_INNER_EXTS = new Set([
@@ -118,6 +122,11 @@ export function EvaluationWizard({
   onRefreshBcv,
   projectFile,
   setProjectFile,
+  onProjectFileChange,
+  contextAnalyzing = false,
+  contextSummary = null,
+  contextMode = '',
+  contextNotice = '',
   proposalFiles,
   setProposalFiles,
   enableLiveWeb,
@@ -181,14 +190,27 @@ export function EvaluationWizard({
     setProposalFiles(merged);
   };
 
+  const applyProjectFile = onProjectFileChange || setProjectFile;
+
   const handleTdrSelected = (file) => {
     setDropWarning('');
     if (!file) return;
+    const secIssue = hasDangerousSecurityIssue(file);
+    if (secIssue) {
+      setDropWarning(`Archivo bloqueado por seguridad: ${secIssue}.`);
+      return;
+    }
     if (getExt(file.name) !== 'pdf') {
       setDropWarning(`El documento base TdR debe ser PDF (recibido: ${file.name}).`);
       return;
     }
-    setProjectFile(file);
+    if (file.size > MAX_CONTEXT_PDF_BYTES) {
+      setDropWarning(
+        `El PDF de contexto «${file.name}» pesa ${formatFileSize(file.size)} y supera el límite máximo de 5 MB para proteger la ventana del LLM.`
+      );
+      return;
+    }
+    applyProjectFile(file);
   };
 
   const handleTdrDrop = (e) => {
@@ -292,12 +314,186 @@ export function EvaluationWizard({
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6 shadow-sm">
           <div>
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-              Paso 1 — Contexto y Documento Base (TdR)
+              Paso 1 — Documento de Contexto (TdR) y Parámetros Base
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Define los parámetros institucionales del proceso, la tasa oficial BCV y adjunta el documento de requerimientos (<span className="font-mono">proyecto.pdf</span>).
+              Adjunta primero el documento de requerimientos (<span className="font-mono">proyecto.pdf</span>, máx. 5 MB) para resumir el contexto y prellenar el formulario automáticamente, o completa los datos manualmente sin bloqueo.
             </p>
           </div>
+
+          {/* Dropzone TdR al inicio */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                1. Documento Base de Requerimientos (proyecto.pdf)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  Límite: 5 MB · Máx. 12.000 chars IA
+                </span>
+                {projectFile && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> TdR cargado
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <input
+              ref={tdrInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                handleTdrSelected(e.target.files?.[0] || null);
+                e.target.value = '';
+              }}
+            />
+
+            {projectFile ? (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragTdr(true);
+                }}
+                onDragLeave={() => setDragTdr(false)}
+                onDrop={handleTdrDrop}
+                className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition ${
+                  dragTdr
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
+                    : 'border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-950/30'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="px-2.5 py-1 rounded-md text-xs font-bold border bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40 shrink-0">
+                    PDF
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {projectFile.name}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400">
+                      {formatFileSize(projectFile.size)} · Términos de Referencia
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => tdrInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Cambiar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyProjectFile(null)}
+                    aria-label="Quitar proyecto.pdf"
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-300 dark:hover:bg-rose-500/15 transition"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Cargar documento proyecto.pdf"
+                onClick={() => tdrInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    tdrInputRef.current?.click();
+                  }
+                }}
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  setDragTdr(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragTdr(true);
+                }}
+                onDragLeave={() => setDragTdr(false)}
+                onDrop={handleTdrDrop}
+                className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 cursor-pointer transition ${
+                  dragTdr
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
+                    : 'border-slate-300 hover:border-indigo-500 bg-slate-50 dark:border-slate-700 dark:hover:border-indigo-500 dark:bg-slate-950'
+                }`}
+              >
+                <UploadCloud className="w-7 h-7 mb-2 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
+                <span className="text-sm font-semibold text-slate-900 dark:text-white text-center">
+                  Arrastra proyecto.pdf o haz clic para seleccionar
+                </span>
+                <span className="text-xs text-slate-600 dark:text-slate-400 mt-1 text-center">
+                  Opcional · PDF hasta 5 MB. Con LLM activo resume y prellena los campos automáticamente
+                </span>
+              </div>
+            )}
+
+            {contextAnalyzing && (
+              <div
+                aria-live="polite"
+                className="flex items-center gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-100 px-3.5 py-2.5 text-xs font-medium"
+              >
+                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <span>
+                  Resumiendo contexto del PDF para prellenar el formulario (no bloqueante: puedes editar o continuar en paralelo)...
+                </span>
+              </div>
+            )}
+
+            {!contextAnalyzing && (contextSummary?.summary || contextNotice) && (
+              <div
+                aria-live="polite"
+                className={`rounded-xl border px-4 py-3 text-xs space-y-1.5 ${
+                  contextMode === 'llm'
+                    ? 'border-indigo-200 bg-indigo-50/70 text-slate-800 dark:border-indigo-800/70 dark:bg-indigo-950/30 dark:text-slate-200'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                    <Sparkles
+                      className={`w-3.5 h-3.5 ${
+                        contextMode === 'llm'
+                          ? 'text-indigo-600 dark:text-indigo-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    />
+                    {contextMode === 'llm'
+                      ? 'Resumen automático de contexto (IA)'
+                      : 'Extracción local de contexto (sin bloqueo)'}
+                  </span>
+                  {contextSummary?.text_chars_total > 0 && (
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {contextSummary.truncated
+                        ? `${contextSummary.text_chars_sent.toLocaleString('es-VE')} / ${contextSummary.text_chars_total.toLocaleString('es-VE')} chars (recortado)`
+                        : `${contextSummary.text_chars_total.toLocaleString('es-VE')} chars analizados`}
+                    </span>
+                  )}
+                </div>
+                {contextNotice && (
+                  <p className="text-slate-600 dark:text-slate-400">{contextNotice}</p>
+                )}
+                {contextSummary?.summary && (
+                  <p className="text-slate-800 dark:text-slate-200 leading-relaxed">
+                    {contextSummary.summary}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {dropWarning && (
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-900 dark:text-amber-100 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3.5 py-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{dropWarning}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
@@ -397,122 +593,6 @@ export function EvaluationWizard({
               </div>
             </div>
           </div>
-
-          {/* Dropzone TdR */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Documento Base de Requerimientos (proyecto.pdf)
-              </span>
-              {projectFile && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> TdR cargado
-                </span>
-              )}
-            </div>
-
-            <input
-              ref={tdrInputRef}
-              type="file"
-              accept=".pdf,application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                handleTdrSelected(e.target.files?.[0] || null);
-                e.target.value = '';
-              }}
-            />
-
-            {projectFile ? (
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragTdr(true);
-                }}
-                onDragLeave={() => setDragTdr(false)}
-                onDrop={handleTdrDrop}
-                className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition ${
-                  dragTdr
-                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
-                    : 'border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-950/30'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="px-2.5 py-1 rounded-md text-xs font-bold border bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-500/40 shrink-0">
-                    PDF
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                      {projectFile.name}
-                    </div>
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      {formatFileSize(projectFile.size)} · Términos de Referencia
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => tdrInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 transition"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Cambiar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProjectFile(null)}
-                    aria-label="Quitar proyecto.pdf"
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-300 dark:hover:bg-rose-500/15 transition"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label="Cargar documento proyecto.pdf"
-                onClick={() => tdrInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    tdrInputRef.current?.click();
-                  }
-                }}
-                onDragEnter={(e) => {
-                  e.preventDefault();
-                  setDragTdr(true);
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragTdr(true);
-                }}
-                onDragLeave={() => setDragTdr(false)}
-                onDrop={handleTdrDrop}
-                className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 cursor-pointer transition ${
-                  dragTdr
-                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
-                    : 'border-slate-300 hover:border-indigo-500 bg-slate-50 dark:border-slate-700 dark:hover:border-indigo-500 dark:bg-slate-950'
-                }`}
-              >
-                <UploadCloud className="w-7 h-7 mb-2 text-indigo-600 dark:text-indigo-400" strokeWidth={1.75} />
-                <span className="text-sm font-semibold text-slate-900 dark:text-white text-center">
-                  Arrastra proyecto.pdf o haz clic para seleccionar
-                </span>
-                <span className="text-xs text-slate-600 dark:text-slate-400 mt-1 text-center">
-                  Opcional: si se omite se aplica el estándar de 10 estaciones estudiante + 1 docente
-                </span>
-              </div>
-            )}
-          </div>
-
-          {dropWarning && (
-            <div className="flex items-center gap-2 text-xs font-medium text-amber-900 dark:text-amber-100 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3.5 py-2.5">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{dropWarning}</span>
-            </div>
-          )}
 
           {/* Footer Paso 1 */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">

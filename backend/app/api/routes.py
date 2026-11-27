@@ -26,6 +26,7 @@ from app.security.document_signer import (
     verify_uploaded_pdf_against_registry,
 )
 from app.security.upload_guard import UploadSecurityError, validate_uploaded_file
+from app.services.context_analyzer import analyze_project_context_pdf
 from app.services.evaluation_store import EvaluationManager
 from app.services.financial import fetch_live_bcv_rate
 from app.services.forensic_xray import extract_xray_analysis, render_proposal_preview
@@ -98,15 +99,18 @@ def _validate_upload_or_400(
     *,
     require_pdf: bool = False,
     project_id: str | None = None,
+    max_bytes: int | None = None,
 ) -> str:
     """Valida firma mágica, tipo MIME y ausencia de código ejecutable antes de almacenar en bóveda."""
-    max_bytes = get_settings().max_upload_size_mb * 1024 * 1024
+    effective_max_bytes = (
+        max_bytes if max_bytes is not None else get_settings().max_upload_size_mb * 1024 * 1024
+    )
     try:
         safe_name, _ = validate_uploaded_file(
             raw_bytes,
             filename,
             content_type=content_type,
-            max_bytes=max_bytes,
+            max_bytes=effective_max_bytes,
             require_pdf=require_pdf,
         )
         return safe_name
@@ -214,6 +218,39 @@ async def auth_me(request: Request) -> dict[str, Any]:
 
 
 # --- Proyectos y Estados ---
+@api_router.post("/projects/analyze-context")
+async def analyze_project_context(
+    request: Request,
+    project_file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Analiza y resume el PDF de contexto (TdR) con límite de peso y fallback no bloqueante."""
+    user = resolve_request_user(
+        request, required_roles=("cargador", "evaluador", "aprobador"), require_auth=True
+    )
+    mgr = _manager(request)
+    cfg = get_settings()
+    max_bytes = cfg.max_context_pdf_size_mb * 1024 * 1024
+    raw_bytes = await project_file.read()
+    safe_name = _validate_upload_or_400(
+        mgr,
+        user,
+        raw_bytes,
+        project_file.filename or "proyecto.pdf",
+        project_file.content_type,
+        "context_pdf",
+        require_pdf=True,
+        max_bytes=max_bytes,
+    )
+    return await analyze_project_context_pdf(
+        raw_bytes,
+        safe_name,
+        content_type=project_file.content_type,
+        max_bytes=max_bytes,
+        max_llm_chars=cfg.max_context_llm_chars,
+        openrouter_client=mgr.openrouter_client,
+    )
+
+
 @api_router.post("/projects", status_code=status.HTTP_201_CREATED)
 async def create_project(
     request: Request,

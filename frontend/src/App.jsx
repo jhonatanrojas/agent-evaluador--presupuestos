@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  analyzeProjectContextPdf,
   createProjectFormData,
   fetchBcvRate,
   fetchPracticeBatchMeta,
@@ -74,6 +75,10 @@ export default function App() {
   const [bcvSource, setBcvSource] = useState('');
   const [bcvLoading, setBcvLoading] = useState(false);
   const [projectFile, setProjectFile] = useState(null);
+  const [contextAnalyzing, setContextAnalyzing] = useState(false);
+  const [contextSummary, setContextSummary] = useState(null);
+  const [contextMode, setContextMode] = useState('');
+  const [contextNotice, setContextNotice] = useState('');
   const [proposalFiles, setProposalFiles] = useState([]);
   const [enableLiveWeb, setEnableLiveWeb] = useState(true);
   const [practiceLoading, setPracticeLoading] = useState(false);
@@ -104,6 +109,7 @@ export default function App() {
   });
 
   const unsubscribeRef = useRef(null);
+  const contextReqIdRef = useRef(0);
 
   const pushToast = useCallback((message, type = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -255,13 +261,61 @@ export default function App() {
     window.history.pushState({}, '', '/login');
   };
 
+  const handleProjectFileChange = useCallback(async (file) => {
+    const reqId = contextReqIdRef.current + 1;
+    contextReqIdRef.current = reqId;
+    setProjectFile(file);
+    setContextSummary(null);
+    setContextMode('');
+    setContextNotice('');
+
+    if (!file) {
+      setContextAnalyzing(false);
+      return;
+    }
+
+    setContextAnalyzing(true);
+    try {
+      const res = await analyzeProjectContextPdf(file);
+      if (contextReqIdRef.current !== reqId) return;
+      if (res.project_name) setProjectName(res.project_name);
+      if (res.location) setLocation(res.location);
+      if (res.reference_budget_usd != null) {
+        setBudget(String(res.reference_budget_usd));
+      }
+      setContextSummary(res);
+      setContextMode(res.mode || 'deterministic_fallback');
+      setContextNotice(res.notice || '');
+      if (res.mode === 'llm') {
+        pushToast('Contexto resumido con IA y formulario prellenado.', 'success');
+      }
+    } catch (err) {
+      if (contextReqIdRef.current !== reqId) return;
+      // Nunca bloquear si el analizador o el LLM no están disponibles
+      setContextMode('deterministic_fallback');
+      setContextNotice(
+        err?.message ||
+          'No se pudo resumir automáticamente el PDF; puedes completar el formulario manualmente.'
+      );
+    } finally {
+      if (contextReqIdRef.current === reqId) {
+        setContextAnalyzing(false);
+      }
+    }
+  }, [pushToast]);
+
   const handleResetWizard = () => {
     unsubscribeRef.current?.();
+    contextReqIdRef.current += 1;
     setIsRunning(false);
     setError('');
     setTraceEvents([]);
     setProgress(0);
     setReport(null);
+    setContextAnalyzing(false);
+    setContextSummary(null);
+    setContextMode('');
+    setContextNotice('');
     setEvaluateMode('wizard');
     setWizardStep(1);
   };
@@ -299,10 +353,14 @@ export default function App() {
       if (manifest.reference_budget_usd) setBudget(manifest.reference_budget_usd);
 
       const tasks = [];
+      let loadedTdr = null;
       if (manifest.tdr) {
         tasks.push(
           fetchPracticeFileAsFile('tdr', manifest.tdr.filename, manifest.tdr.mime_type).then(
-            (f) => setProjectFile(f)
+            (f) => {
+              loadedTdr = f;
+              setProjectFile(f);
+            }
           )
         );
       }
@@ -314,6 +372,9 @@ export default function App() {
         ...tasks,
       ]);
       setProposalFiles(loadedProposals);
+      if (loadedTdr) {
+        void handleProjectFileChange(loadedTdr);
+      }
       pushToast(
         `Lote de práctica cargado: proyecto.pdf + ${loadedProposals.length} propuestas multimodales.`,
         'success'
@@ -598,6 +659,11 @@ export default function App() {
                 onRefreshBcv={refreshBcv}
                 projectFile={projectFile}
                 setProjectFile={setProjectFile}
+                onProjectFileChange={handleProjectFileChange}
+                contextAnalyzing={contextAnalyzing}
+                contextSummary={contextSummary}
+                contextMode={contextMode}
+                contextNotice={contextNotice}
                 proposalFiles={proposalFiles}
                 setProposalFiles={setProposalFiles}
                 enableLiveWeb={enableLiveWeb}
