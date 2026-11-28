@@ -1,8 +1,9 @@
-# propuesta_servicios
+# propuesta_servicios — Agente Evaluador de Propuestas de Servicios
 
 ## Participantes
-- Jhonatan Rojas
-- Johandry Rojas
+
+- **Jhonatan Rojas** — Líder de Proyecto, Arquitectura, Ciberseguridad e Inteligencia Artificial, Desarrollo Backend y Servicios de Borde
+- **Johandry Rojas** — Diseño UX/UI y Documentación Técnica
 
 ## Descripción del proyecto
 
@@ -24,6 +25,13 @@ El sistema combina **análisis determinista en Python (`Decimal`)** con **modelo
   - Directorio e historial de proveedores con alertas automáticas de reincidencia.
   - Exportación para comité en **PDF (con bloque de firmas)**, **Excel (`.xlsx` multi-hoja)**, **CSV** y **Markdown**.
   - Chat **RAG documental estricto** anclado a los documentos cargados vía OpenRouter.
+
+### Limitaciones y módulos fuera de alcance
+
+- **Dependencia de conectividad externa para inferencia LLM y mercado:** El análisis multimodal/razonamiento vía OpenRouter (`OPENROUTER_API_KEY`) y el contraste web de precios de mercado/tasa BCV requieren acceso a internet (con respaldo determinista local y caché cifrada cuando no hay respuesta externa).
+- **Persistencia orientada a instancia única:** La base de datos por defecto usa SQLite (`data/app.db`) junto a bóveda local cifrada `AES-256-GCM`; el escalado horizontal multi-nodo con PostgreSQL o almacenamiento distribuido queda fuera del alcance de esta entrega.
+- **Certificado TLS local en despliegue Docker:** Caddy habilita **TLS 1.3** con autoridad certificadora interna autofirmada para entorno local; para exposición pública en producción requiere dominio real y certificado de una CA pública.
+- **Sin integración directa con ERPs o portales de compras externos:** La carga documental y la exportación de dictámenes (`PDF`, `XLSX`, `CSV`, `Markdown`, `salida.json`) operan de forma autónoma sin conectores nativos a sistemas administrativos de terceros.
 
 ## Requerimientos del sistema
 
@@ -80,11 +88,11 @@ El sistema combina **análisis determinista en Python (`Decimal`)** con **modelo
 
 ## Paso a paso de instalación / despliegue
 
-1. **Clonar el repositorio y ubicarse en la rama de trabajo:**
+1. **Clonar el repositorio y ubicarse en la rama de entrega:**
    ```bash
    git clone https://gitlab.nube.gob.ve/grupo/usb/usb_grupo5/propuesta_servicios.git
    cd propuesta_servicios
-   git checkout desarrollo
+   git checkout terminado
    ```
 
 2. **Configurar variables de entorno:**
